@@ -71,6 +71,22 @@ function getDbConnection($dbPath) {
             notes TEXT DEFAULT ''
         )");
 
+        $db->exec("CREATE TABLE IF NOT EXISTS call_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            call_id TEXT NOT NULL UNIQUE,
+            phone_number TEXT NOT NULL,
+            caller_name TEXT DEFAULT 'Customer',
+            direction TEXT NOT NULL DEFAULT 'inbound',
+            status TEXT NOT NULL DEFAULT 'ringing',
+            sdp_offer TEXT,
+            sdp_answer TEXT,
+            duration_seconds INTEGER DEFAULT 0,
+            raw_payload TEXT,
+            started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            ended_at TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+
         return $db;
     } catch (Exception $e) {
         return null;
@@ -214,6 +230,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Update phoneId dynamically if not configured
                 if (empty($phoneId) && !empty($phoneMetadata['phone_number_id'])) {
                     $phoneId = $phoneMetadata['phone_number_id'];
+                }
+
+                // Process Incoming & Ongoing WhatsApp Cloud Calls
+                foreach ($val['calls'] ?? [] as $call) {
+                    $callId = $call['id'] ?? '';
+                    if (empty($callId)) continue;
+
+                    $event = strtolower($call['event'] ?? '');
+                    $rawDir = strtoupper($call['direction'] ?? 'USER_INITIATED');
+                    $direction = ($rawDir === 'BUSINESS_INITIATED') ? 'outbound' : 'inbound';
+                    $callPhone = ($direction === 'inbound') ? ($call['from'] ?? '') : ($call['to'] ?? '');
+                    $callPhone = preg_replace('/[^0-9]/', '', $callPhone);
+                    $sdpOffer = $call['session']['sdp'] ?? '';
+                    $rawCallStatus = strtoupper($call['status'] ?? '');
+                    $durationSec = (int)($call['duration'] ?? 0);
+
+                    if ($db && !empty($callPhone)) {
+                        if ($event === 'connect') {
+                            $cStmt = $db->prepare("INSERT INTO call_logs (call_id, phone_number, caller_name, direction, status, sdp_offer, raw_payload, started_at, updated_at) VALUES (?, ?, ?, ?, 'ringing', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT(call_id) DO UPDATE SET status='ringing', sdp_offer=excluded.sdp_offer, raw_payload=excluded.raw_payload, updated_at=CURRENT_TIMESTAMP");
+                            $cStmt->execute([$callId, $callPhone, $senderName, $direction, $sdpOffer, json_encode($call)]);
+
+                            // Log call event into chat timeline
+                            $mStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, ?, ?, ?, 'meta_whatsapp_call', 'received', ?)");
+                            $mStmt->execute([$callPhone, $senderName, "📞 [Incoming WhatsApp Call]", $direction, json_encode($call)]);
+                        } elseif ($event === 'terminate' || in_array($rawCallStatus, ['COMPLETED', 'REJECTED', 'FAILED', 'MISSED', 'TERMINATED'])) {
+                            $existing = $db->prepare("SELECT status FROM call_logs WHERE call_id = ?");
+                            $existing->execute([$callId]);
+                            $prevStatus = $existing->fetchColumn();
+
+                            $finalStatus = 'completed';
+                            if ($rawCallStatus === 'REJECTED') {
+                                $finalStatus = 'rejected';
+                            } elseif ($rawCallStatus === 'FAILED') {
+                                $finalStatus = 'failed';
+                            } elseif ($prevStatus === 'ringing' && $durationSec === 0) {
+                                $finalStatus = 'missed';
+                            }
+
+                            $uStmt = $db->prepare("INSERT INTO call_logs (call_id, phone_number, caller_name, direction, status, duration_seconds, raw_payload, ended_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT(call_id) DO UPDATE SET status=excluded.status, duration_seconds=MAX(duration_seconds, excluded.duration_seconds), raw_payload=excluded.raw_payload, ended_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP");
+                            $uStmt->execute([$callId, $callPhone, $senderName, $direction, $finalStatus, $durationSec, json_encode($call)]);
+                        }
+                    }
+                }
+
+                // Process Call Statuses (if delivered via statuses array in calls webhook)
+                if (($change['field'] ?? '') === 'calls') {
+                    foreach ($val['statuses'] ?? [] as $cStatus) {
+                        $cId = $cStatus['id'] ?? '';
+                        $st = strtolower($cStatus['status'] ?? '');
+                        if ($db && !empty($cId) && !empty($st)) {
+                            $mapped = $st;
+                            if ($st === 'accepted') $mapped = 'answered';
+                            if ($st === 'terminated') $mapped = 'completed';
+                            $sStmt = $db->prepare("UPDATE call_logs SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE call_id = ?");
+                            $sStmt->execute([$mapped, $cId]);
+                        }
+                    }
                 }
 
                 // Process Incoming Messages

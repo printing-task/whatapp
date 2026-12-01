@@ -1,10 +1,8 @@
 
 
 // ====================================================================
-// GROWHAZ SAAS AUTH, SSO, WALLET BILLING & NEO4J / GUARD UI
+// DASHBOARD STATE & DIRECT BOOTSTRAP (No Login / No Growhaz Token)
 // ====================================================================
-const AUTH_TOKEN_KEY = 'growhaz_bot_jwt';
-let currentUser = null;
 let currentBilling = null;
 let isAuthenticated = true;
 let _lastBillingErrorPrompt = 0;
@@ -19,174 +17,12 @@ function escSaasHtml(str) {
 }
 
 const _nativeFetch = window.fetch.bind(window);
-// Native direct fetch without external auth gating
-
-
-function showAuthError(msg) {
-    const errBox = document.getElementById('auth-error-box');
-    const okBox = document.getElementById('auth-success-box');
-    if (okBox) okBox.classList.add('hidden');
-    if (errBox) {
-        errBox.textContent = msg || 'Authentication failed.';
-        errBox.classList.remove('hidden');
-    }
-}
-
-function showAuthSuccess(msg) {
-    const errBox = document.getElementById('auth-error-box');
-    const okBox = document.getElementById('auth-success-box');
-    if (errBox) errBox.classList.add('hidden');
-    if (okBox) {
-        okBox.textContent = msg || 'Success!';
-        okBox.classList.remove('hidden');
-    }
-}
-
-function showAuthScreen(showLoading = false) {
-    const screen = document.getElementById('auth-screen');
-    const loadingBox = document.getElementById('auth-loading-state');
-    const mainBox = document.getElementById('auth-main-box');
-    if (screen) screen.classList.remove('hidden');
-    if (loadingBox) loadingBox.classList.toggle('hidden', !showLoading);
-    if (mainBox) mainBox.classList.toggle('hidden', showLoading);
-}
-
-function switchAuthTab(tab) {
-    const isReg = tab === 'register';
-    const tabLogin = document.getElementById('auth-tab-login');
-    const tabReg = document.getElementById('auth-tab-register');
-    const formLogin = document.getElementById('auth-login-form');
-    const formReg = document.getElementById('auth-register-form');
-    const errBox = document.getElementById('auth-error-box');
-    const okBox = document.getElementById('auth-success-box');
-    if (errBox) errBox.classList.add('hidden');
-    if (okBox) okBox.classList.add('hidden');
-
-    if (formLogin) formLogin.classList.toggle('hidden', isReg);
-    if (formReg) formReg.classList.toggle('hidden', !isReg);
-    if (tabLogin) {
-        tabLogin.className = isReg
-            ? 'py-2 rounded-lg text-slate-600 hover:text-slate-900 transition'
-            : 'py-2 rounded-lg bg-white text-emerald-700 shadow-sm transition';
-    }
-    if (tabReg) {
-        tabReg.className = isReg
-            ? 'py-2 rounded-lg bg-white text-emerald-700 shadow-sm transition'
-            : 'py-2 rounded-lg text-slate-600 hover:text-slate-900 transition';
-    }
-}
-
-function onAuthSuccess(user, billing) {
-    isAuthenticated = true;
-    currentUser = user || currentUser;
-    if (billing) currentBilling = billing;
-
-    const screen = document.getElementById('auth-screen');
-    if (screen) screen.classList.add('hidden');
-
-    const emailEl = document.getElementById('mnav-user-email');
-    if (emailEl && currentUser && currentUser.email) {
-        emailEl.textContent = currentUser.email.split('@')[0];
-    }
-    const brandTitle = document.getElementById('header-brand-title');
-    if (brandTitle) {
-        const bname = (currentUser && currentUser.business_name) || '';
-        brandTitle.textContent = bname ? `${bname} Desk` : 'Growhaz Support Desk';
-    }
-
-    refreshBillingUI(currentBilling);
-    fetchData(true);
-    refreshGraphAndSecurityPanels();
-}
 
 async function bootstrapAuthAndDashboard() {
     isAuthenticated = true;
-    const screen = document.getElementById('auth-screen');
-    if (screen) screen.classList.add('hidden');
     try {
         await fetchData(true);
     } catch (_) {}
-}
-
-async function handleGrowhazLogin(e) {
-    e.preventDefault();
-    const email = (document.getElementById('auth-login-email')?.value || '').trim();
-    const password = document.getElementById('auth-login-password')?.value || '';
-    const btn = document.getElementById('auth-login-btn');
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1.5"></i> Signing In...';
-    }
-    try {
-        const res = await _nativeFetch('/api/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.access_token) {
-            showAuthError(data.detail || data.error || 'Invalid email or password.');
-            return;
-        }
-        localStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
-        onAuthSuccess(data.user, data.billing);
-    } catch (err) {
-        showAuthError('Login error: ' + err.message);
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Sign In to Workspace';
-        }
-    }
-}
-
-async function handleGrowhazRegister(e) {
-    e.preventDefault();
-    const fullName = (document.getElementById('auth-reg-name')?.value || '').trim();
-    const email = (document.getElementById('auth-reg-email')?.value || '').trim();
-    const password = document.getElementById('auth-reg-password')?.value || '';
-    const btn = document.getElementById('auth-reg-btn');
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1.5"></i> Creating Account...';
-    }
-    try {
-        const res = await _nativeFetch('/api/auth/register', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ full_name: fullName, email, password })
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-            showAuthError(data.detail || data.error || 'Registration failed.');
-            return;
-        }
-        if (data.needs_email_verification || !data.access_token) {
-            showAuthSuccess(data.message || 'Verification email sent! Confirm your email and sign in.');
-            switchAuthTab('login');
-            const loginEmail = document.getElementById('auth-login-email');
-            if (loginEmail) loginEmail.value = email;
-            return;
-        }
-        localStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
-        onAuthSuccess(data.user, data.billing);
-    } catch (err) {
-        showAuthError('Registration error: ' + err.message);
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Register & Claim 3 Free Demos';
-        }
-    }
-}
-
-function logoutGrowhazUser() {
-    localStorage.removeItem(AUTH_TOKEN_KEY);
-    isAuthenticated = false;
-    currentUser = null;
-    currentBilling = null;
-    if (typeof closeMobileNav === 'function') closeMobileNav();
-    showAuthScreen(false);
 }
 
 async function refreshBillingUI(billingObj = null) {
@@ -704,7 +540,7 @@ function deleteChatFromMenu() {
 
         function switchTab(tab) {
             activeTab = tab;
-            ['chats', 'analytics', 'testai', 'templates', 'bookings', 'webhooks', 'broadcast'].forEach(t => {
+            ['chats', 'analytics', 'testai', 'templates', 'bookings', 'webhooks', 'broadcast', 'calls'].forEach(t => {
                 const view = document.getElementById('view-' + t);
                 const btn = document.getElementById('tab-btn-' + t);
                 if (view) {
@@ -728,6 +564,7 @@ function deleteChatFromMenu() {
             if (tab === 'templates') fetchTemplates();
             if (tab === 'bookings') fetchBookings();
             if (tab === 'webhooks') fetchWebhooks();
+            if (tab === 'calls') { fetchCallLogs(); checkCallingApiStatus(); }
             if (tab === 'broadcast') {
                 if (typeof initCampaignDefaults === 'function') initCampaignDefaults();
                 populateBroadcastTemplateDropdown();
@@ -4188,5 +4025,320 @@ function deleteChatFromMenu() {
         // Initialize & Auto Poll every 3 seconds when authenticated
         bootstrapAuthAndDashboard();
         setInterval(() => {
-            if (isAuthenticated) fetchData(false);
+            if (isAuthenticated) {
+                fetchData(false);
+                pollIncomingWhatsAppCalls();
+            }
         }, 3000);
+
+        // ====================================================================
+        // WHATSAPP CLOUD CALLING & WEBRTC SOFTPHONE ENGINE
+        // ====================================================================
+        let waActiveCall = null;
+        let waPeerConnection = null;
+        let waLocalStream = null;
+        let waCallTimerInterval = null;
+        let waCallSeconds = 0;
+
+        async function checkCallingApiStatus() {
+            const badge = document.getElementById('calling-api-badge');
+            if (badge) badge.textContent = 'Checking...';
+            try {
+                const res = await fetch('/api/dashboard/calling/status');
+                const data = await res.json();
+                if (!badge) return;
+                if (data.success && data.calling_status === 'ENABLED') {
+                    badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200';
+                    badge.textContent = `Calling: ENABLED (${data.phone_number_id || ''})`;
+                } else if (data.configured) {
+                    badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700 border border-amber-200';
+                    badge.textContent = `Calling: ${data.calling_status || 'DISABLED'}`;
+                } else {
+                    badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-700 border border-red-200';
+                    badge.textContent = 'Not Configured';
+                }
+            } catch (e) {
+                if (badge) badge.textContent = 'Check Failed';
+            }
+        }
+
+        async function enableCallingApiSetting() {
+            try {
+                const res = await fetch('/api/dashboard/calling/enable', { method: 'POST' });
+                const data = await res.json();
+                if (data.success) {
+                    alert('WhatsApp Cloud Calling is now ENABLED on this Phone Number ID!');
+                    checkCallingApiStatus();
+                } else {
+                    alert('Could not enable calling via API: ' + (data.error || 'Check Meta token/permissions'));
+                }
+            } catch (e) {
+                alert('Error: ' + e.message);
+            }
+        }
+
+        async function fetchCallLogs() {
+            try {
+                const res = await fetch('/api/dashboard/calls');
+                const data = await res.json();
+                renderCallLogsTable(data.calls || []);
+                if (data.active_ringing && (!waActiveCall || waActiveCall.call_id !== data.active_ringing.call_id)) {
+                    showIncomingCallPopup(data.active_ringing);
+                }
+            } catch (e) {
+                // Silent poll failure
+            }
+        }
+
+        async function pollIncomingWhatsAppCalls() {
+            try {
+                const res = await fetch('/api/dashboard/calls');
+                if (!res.ok) return;
+                const data = await res.json();
+                if (activeTab === 'calls') renderCallLogsTable(data.calls || []);
+                if (data.active_ringing) {
+                    if (!waActiveCall || waActiveCall.call_id !== data.active_ringing.call_id) {
+                        showIncomingCallPopup(data.active_ringing);
+                    }
+                } else if (waActiveCall && waActiveCall.status === 'ringing' && waActiveCall.direction === 'inbound') {
+                    // Remote caller hung up before we answered
+                    cleanupWebRtcCall();
+                }
+            } catch (e) {}
+        }
+
+        function renderCallLogsTable(calls) {
+            const tbody = document.getElementById('calls-table-body');
+            if (!tbody) return;
+            if (!calls || calls.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-400">No calls recorded yet.</td></tr>';
+                return;
+            }
+            const statusClasses = {
+                ringing: 'bg-amber-100 text-amber-700',
+                answered: 'bg-emerald-100 text-emerald-700',
+                completed: 'bg-blue-100 text-blue-700',
+                missed: 'bg-red-100 text-red-700',
+                rejected: 'bg-slate-200 text-slate-700',
+                failed: 'bg-red-100 text-red-700'
+            };
+            tbody.innerHTML = calls.map(c => {
+                const badgeCls = statusClasses[c.status] || 'bg-slate-100 text-slate-600';
+                const dirIcon = c.direction === 'outbound' ? '<i class="fas fa-arrow-up-right text-indigo-500 mr-1"></i>Outbound' : '<i class="fas fa-arrow-down-left text-emerald-600 mr-1"></i>Inbound';
+                return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-4 py-2.5 font-bold text-slate-800">${escapeHtml(c.caller_name || 'Customer')}</td>
+                        <td class="px-4 py-2.5 font-mono text-slate-600">+${escapeHtml(c.phone_number)}</td>
+                        <td class="px-4 py-2.5 font-semibold text-slate-700">${dirIcon}</td>
+                        <td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${badgeCls}">${escapeHtml(c.status)}</span></td>
+                        <td class="px-4 py-2.5 text-slate-600">${c.duration_seconds || 0}s</td>
+                        <td class="px-4 py-2.5 text-slate-500">${escapeHtml(c.started_at || '')}</td>
+                        <td class="px-4 py-2.5 text-right space-x-1">
+                            <button type="button" onclick="initiateOutboundWhatsAppCall('${escapeHtml(c.phone_number)}', '${escapeHtml(c.caller_name || 'Customer')}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px]">Call</button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function showIncomingCallPopup(callObj) {
+            waActiveCall = callObj;
+            document.getElementById('wa-call-state-label').textContent = 'Incoming WhatsApp Call';
+            document.getElementById('wa-call-caller-name').textContent = callObj.caller_name || 'Customer';
+            document.getElementById('wa-call-caller-phone').textContent = '+' + (callObj.phone_number || '');
+            document.getElementById('wa-call-actions-ringing').classList.remove('hidden');
+            document.getElementById('wa-call-actions-active').classList.add('hidden');
+            document.getElementById('wa-call-timer').classList.add('hidden');
+            document.getElementById('wa-call-popup').classList.remove('hidden');
+        }
+
+        async function acceptIncomingWhatsAppCall() {
+            if (!waActiveCall) return;
+            try {
+                waLocalStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                waPeerConnection = new RTCPeerConnection({
+                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                });
+                waLocalStream.getTracks().forEach(t => waPeerConnection.addTrack(t, waLocalStream));
+                waPeerConnection.ontrack = (ev) => {
+                    const audioEl = document.getElementById('wa-remote-audio');
+                    if (audioEl && ev.streams[0]) audioEl.srcObject = ev.streams[0];
+                };
+
+                if (waActiveCall.sdp_offer) {
+                    await waPeerConnection.setRemoteDescription({ type: 'offer', sdp: waActiveCall.sdp_offer });
+                    const answer = await waPeerConnection.createAnswer();
+                    await waPeerConnection.setLocalDescription(answer);
+
+                    // Wait briefly for ICE candidates to gather
+                    await new Promise(resolve => {
+                        if (waPeerConnection.iceGatheringState === 'complete') return resolve();
+                        const timer = setTimeout(resolve, 1500);
+                        waPeerConnection.onicegatheringstatechange = () => {
+                            if (waPeerConnection.iceGatheringState === 'complete') {
+                                clearTimeout(timer);
+                                resolve();
+                            }
+                        };
+                    });
+
+                    const sdpAnswer = waPeerConnection.localDescription.sdp;
+                    const res = await fetch('/api/dashboard/calls/action', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ call_id: waActiveCall.call_id, action: 'accept', sdp: sdpAnswer })
+                    });
+                    const data = await res.json();
+                    if (!data.success) {
+                        alert('Meta Accept Error: ' + (data.error || 'Failed to accept call'));
+                        cleanupWebRtcCall();
+                        return;
+                    }
+                }
+
+                waActiveCall.status = 'answered';
+                document.getElementById('wa-call-state-label').textContent = 'Connected (WebRTC Audio)';
+                document.getElementById('wa-call-actions-ringing').classList.add('hidden');
+                document.getElementById('wa-call-actions-active').classList.remove('hidden');
+                startCallTimer();
+            } catch (e) {
+                alert('Microphone / WebRTC error: ' + e.message);
+                cleanupWebRtcCall();
+            }
+        }
+
+        async function rejectIncomingWhatsAppCall() {
+            if (!waActiveCall) return;
+            await fetch('/api/dashboard/calls/action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ call_id: waActiveCall.call_id, action: 'reject' })
+            });
+            cleanupWebRtcCall();
+            fetchCallLogs();
+        }
+
+        async function hangupActiveWhatsAppCall() {
+            if (waActiveCall && waActiveCall.call_id) {
+                await fetch('/api/dashboard/calls/action', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ call_id: waActiveCall.call_id, action: 'terminate' })
+                });
+            }
+            cleanupWebRtcCall();
+            fetchCallLogs();
+        }
+
+        async function initiateOutboundWhatsAppCall(targetPhone, targetName) {
+            const cleanPhone = (targetPhone || '').replace(/[^0-9]/g, '');
+            if (!cleanPhone) { alert('Select a valid customer phone number.'); return; }
+            try {
+                waLocalStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                waPeerConnection = new RTCPeerConnection({
+                    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                });
+                waLocalStream.getTracks().forEach(t => waPeerConnection.addTrack(t, waLocalStream));
+                waPeerConnection.ontrack = (ev) => {
+                    const audioEl = document.getElementById('wa-remote-audio');
+                    if (audioEl && ev.streams[0]) audioEl.srcObject = ev.streams[0];
+                };
+
+                const offer = await waPeerConnection.createOffer();
+                await waPeerConnection.setLocalDescription(offer);
+                await new Promise(resolve => {
+                    if (waPeerConnection.iceGatheringState === 'complete') return resolve();
+                    const timer = setTimeout(resolve, 1500);
+                    waPeerConnection.onicegatheringstatechange = () => {
+                        if (waPeerConnection.iceGatheringState === 'complete') {
+                            clearTimeout(timer);
+                            resolve();
+                        }
+                    };
+                });
+
+                const res = await fetch('/api/dashboard/calls/outbound', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        to: cleanPhone,
+                        caller_name: targetName || 'Customer',
+                        sdp: waPeerConnection.localDescription.sdp
+                    })
+                });
+                const data = await res.json();
+                if (!data.success) {
+                    alert('Outbound Call Failed: ' + (data.error || 'Ensure customer granted Call Permission first.'));
+                    cleanupWebRtcCall();
+                    return;
+                }
+
+                waActiveCall = { call_id: data.call_id, phone_number: cleanPhone, caller_name: targetName || 'Customer', direction: 'outbound', status: 'ringing' };
+                document.getElementById('wa-call-state-label').textContent = 'Dialing on WhatsApp...';
+                document.getElementById('wa-call-caller-name').textContent = targetName || 'Customer';
+                document.getElementById('wa-call-caller-phone').textContent = '+' + cleanPhone;
+                document.getElementById('wa-call-actions-ringing').classList.add('hidden');
+                document.getElementById('wa-call-actions-active').classList.remove('hidden');
+                document.getElementById('wa-call-popup').classList.remove('hidden');
+                startCallTimer();
+                fetchCallLogs();
+            } catch (e) {
+                alert('Call error: ' + e.message);
+                cleanupWebRtcCall();
+            }
+        }
+
+        function startOutboundWhatsAppCall() {
+            if (!currentPhone) { alert('Open a chat first.'); return; }
+            const activeConv = (allConversations || []).find(c => c.phone_number === currentPhone);
+            initiateOutboundWhatsAppCall(currentPhone, activeConv ? activeConv.name : 'Customer');
+        }
+
+        function dialNumberFromCallsTab() {
+            const val = document.getElementById('calls-dial-phone')?.value || '';
+            initiateOutboundWhatsAppCall(val, 'Customer');
+        }
+
+        async function requestWhatsAppCallPermission(targetPhone) {
+            const phone = (targetPhone || currentPhone || '').replace(/[^0-9]/g, '');
+            if (!phone) { alert('Enter or select a customer phone number.'); return; }
+            const res = await fetch('/api/dashboard/calls/permission', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ to: phone })
+            });
+            const data = await res.json();
+            if (data.success) {
+                alert('Call Permission request sent to +' + phone + ' on WhatsApp!');
+                if (currentPhone) loadMessages(true);
+            } else {
+                alert('Failed to send permission request: ' + (data.error || 'Unknown error'));
+            }
+        }
+
+        function askPermissionFromCallsTab() {
+            const val = document.getElementById('calls-dial-phone')?.value || '';
+            requestWhatsAppCallPermission(val);
+        }
+
+        function startCallTimer() {
+            waCallSeconds = 0;
+            const timerEl = document.getElementById('wa-call-timer');
+            if (timerEl) { timerEl.textContent = '00:00'; timerEl.classList.remove('hidden'); }
+            if (waCallTimerInterval) clearInterval(waCallTimerInterval);
+            waCallTimerInterval = setInterval(() => {
+                waCallSeconds++;
+                const m = String(Math.floor(waCallSeconds / 60)).padStart(2, '0');
+                const s = String(waCallSeconds % 60).padStart(2, '0');
+                if (timerEl) timerEl.textContent = `${m}:${s}`;
+            }, 1000);
+        }
+
+        function cleanupWebRtcCall() {
+            if (waCallTimerInterval) { clearInterval(waCallTimerInterval); waCallTimerInterval = null; }
+            if (waPeerConnection) { try { waPeerConnection.close(); } catch (e) {} waPeerConnection = null; }
+            if (waLocalStream) { try { waLocalStream.getTracks().forEach(t => t.stop()); } catch (e) {} waLocalStream = null; }
+            waActiveCall = null;
+            const popup = document.getElementById('wa-call-popup');
+            if (popup) popup.classList.add('hidden');
+        }

@@ -94,6 +94,7 @@ async def receive_message(request: Request):
         entries = data.get("entry", [])
         for entry in entries:
             for change in entry.get("changes", []):
+                db.process_meta_calls_webhook(change)
                 value = change.get("value", {})
                 contacts = value.get("contacts", [])
                 sender_name = contacts[0].get("profile", {}).get("name", "Customer") if contacts else "Customer"

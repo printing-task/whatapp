@@ -139,6 +139,22 @@ function getDb($dbPath) {
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )");
 
+        $db->exec("CREATE TABLE IF NOT EXISTS call_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            call_id TEXT NOT NULL UNIQUE,
+            phone_number TEXT NOT NULL,
+            caller_name TEXT DEFAULT 'Customer',
+            direction TEXT NOT NULL DEFAULT 'inbound',
+            status TEXT NOT NULL DEFAULT 'ringing',
+            sdp_offer TEXT,
+            sdp_answer TEXT,
+            duration_seconds INTEGER DEFAULT 0,
+            raw_payload TEXT,
+            started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            ended_at TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+
         // Default templates if empty
         $cnt = $db->query("SELECT COUNT(*) FROM templates")->fetchColumn();
         if ($cnt == 0) {
@@ -1167,6 +1183,223 @@ if (strpos($uri, '/api/dashboard/behavior-segments') !== false) {
         ["id" => "active", "title" => "Active Customers (24h Window)", "count" => 3],
         ["id" => "leads", "title" => "New CRM Prospects", "count" => 88]
     ]]);
+    exit;
+}
+
+// Helper for Meta Graph API Calls (Calling API & Settings)
+function callMetaGraphApi($url, $token, $httpMethod = 'GET', $payload = null) {
+    $ch = curl_init($url);
+    $headers = ["Authorization: Bearer {$token}"];
+    if ($httpMethod === 'POST') {
+        $headers[] = "Content-Type: application/json";
+        curl_setopt($ch, CURLOPT_POST, 1);
+        if ($payload !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, is_string($payload) ? $payload : json_encode($payload));
+        }
+    }
+    curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 12);
+    $res = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    return [$code, $res, $err];
+}
+
+// Route 23: Calling Status & Enable (/api/dashboard/calling/status, /api/dashboard/calling/enable)
+if (strpos($uri, '/api/dashboard/calling/status') !== false) {
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
+    if (empty($metaToken) || empty($phoneId)) {
+        echo json_encode(["success" => false, "configured" => false, "error" => "WHATSAPP_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env"]);
+        exit;
+    }
+    list($code, $res, $err) = callMetaGraphApi("https://graph.facebook.com/v21.0/{$phoneId}/settings", $metaToken, 'GET');
+    $decoded = json_decode($res, true);
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "configured" => true,
+        "phone_number_id" => $phoneId,
+        "http_code" => $code,
+        "settings" => $decoded,
+        "calling_status" => $decoded['calling']['status'] ?? 'UNKNOWN',
+        "error" => $decoded['error']['message'] ?? $err
+    ]);
+    exit;
+}
+
+if (strpos($uri, '/api/dashboard/calling/enable') !== false && $method === 'POST') {
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
+    if (empty($metaToken) || empty($phoneId)) {
+        echo json_encode(["success" => false, "error" => "WHATSAPP_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing"]);
+        exit;
+    }
+    list($code, $res, $err) = callMetaGraphApi(
+        "https://graph.facebook.com/v21.0/{$phoneId}/settings",
+        $metaToken,
+        'POST',
+        ["calling" => ["status" => "ENABLED"]]
+    );
+    $decoded = json_decode($res, true);
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "http_code" => $code,
+        "response" => $decoded,
+        "error" => $decoded['error']['message'] ?? $err
+    ]);
+    exit;
+}
+
+// Route 24: Call Actions (pre_accept, accept, reject, terminate) (/api/dashboard/calls/action)
+if (strpos($uri, '/api/dashboard/calls/action') !== false && $method === 'POST') {
+    $body = getJsonInput();
+    $callId = trim($body['call_id'] ?? '');
+    $action = strtolower(trim($body['action'] ?? ''));
+    $sdp = $body['sdp'] ?? '';
+
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
+
+    if (empty($callId) || !in_array($action, ['pre_accept', 'accept', 'reject', 'terminate'])) {
+        echo json_encode(["success" => false, "error" => "Valid call_id and action (pre_accept/accept/reject/terminate) required"]);
+        exit;
+    }
+
+    $payload = [
+        "messaging_product" => "whatsapp",
+        "call_id" => $callId,
+        "action" => $action
+    ];
+    if (in_array($action, ['pre_accept', 'accept']) && !empty($sdp)) {
+        $payload["session"] = ["sdp_type" => "answer", "sdp" => $sdp];
+    }
+
+    $code = 0; $res = ''; $err = '';
+    if (!empty($metaToken) && !empty($phoneId)) {
+        list($code, $res, $err) = callMetaGraphApi("https://graph.facebook.com/v21.0/{$phoneId}/calls", $metaToken, 'POST', $payload);
+    }
+
+    if ($db) {
+        $newStatus = $action === 'accept' ? 'answered' : ($action === 'pre_accept' ? 'pre_accepted' : ($action === 'reject' ? 'rejected' : 'completed'));
+        if (in_array($newStatus, ['rejected', 'completed'])) {
+            $db->prepare("UPDATE call_logs SET status = ?, ended_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE call_id = ?")->execute([$newStatus, $callId]);
+        } else {
+            $db->prepare("UPDATE call_logs SET status = ?, sdp_answer = CASE WHEN ? != '' THEN ? ELSE sdp_answer END, updated_at = CURRENT_TIMESTAMP WHERE call_id = ?")->execute([$newStatus, $sdp, $sdp, $callId]);
+        }
+    }
+
+    $decoded = json_decode($res, true);
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300) || empty($metaToken),
+        "http_code" => $code,
+        "action" => $action,
+        "response" => $decoded,
+        "error" => $decoded['error']['message'] ?? $err
+    ]);
+    exit;
+}
+
+// Route 25: Outbound WhatsApp Call (/api/dashboard/calls/outbound)
+if (strpos($uri, '/api/dashboard/calls/outbound') !== false && $method === 'POST') {
+    $body = getJsonInput();
+    $to = preg_replace('/[^0-9]/', '', $body['to'] ?? '');
+    $sdp = $body['sdp'] ?? '';
+    $callerName = trim($body['caller_name'] ?? 'Customer');
+
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
+
+    if (empty($to) || empty($sdp)) {
+        echo json_encode(["success" => false, "error" => "Recipient phone (to) and WebRTC SDP offer (sdp) are required"]);
+        exit;
+    }
+
+    $payload = [
+        "messaging_product" => "whatsapp",
+        "to" => $to,
+        "action" => "connect",
+        "session" => ["sdp_type" => "offer", "sdp" => $sdp]
+    ];
+
+    list($code, $res, $err) = callMetaGraphApi("https://graph.facebook.com/v21.0/{$phoneId}/calls", $metaToken, 'POST', $payload);
+    $decoded = json_decode($res, true);
+    $callId = $decoded['calls'][0]['id'] ?? ('out_' . time() . '_' . rand(100, 999));
+
+    if ($db && $code >= 200 && $code < 300) {
+        $db->prepare("INSERT INTO call_logs (call_id, phone_number, caller_name, direction, status, sdp_offer, raw_payload) VALUES (?, ?, ?, 'outbound', 'ringing', ?, ?)")
+           ->execute([$callId, $to, $callerName, $sdp, $res]);
+        $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, 'Support Agent', '📞 [Outbound WhatsApp Call]', 'outbound', 'meta_whatsapp_call', 'sent', ?)")
+           ->execute([$to, $res]);
+    }
+
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "call_id" => $callId,
+        "http_code" => $code,
+        "response" => $decoded,
+        "error" => $decoded['error']['message'] ?? $err
+    ]);
+    exit;
+}
+
+// Route 26: Request Call Permission (/api/dashboard/calls/permission)
+if (strpos($uri, '/api/dashboard/calls/permission') !== false && $method === 'POST') {
+    $body = getJsonInput();
+    $to = preg_replace('/[^0-9]/', '', $body['to'] ?? '');
+    $promptText = trim($body['text'] ?? 'May we call you on WhatsApp to discuss your printingtask order?');
+
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
+
+    if (empty($to) || empty($metaToken) || empty($phoneId)) {
+        echo json_encode(["success" => false, "error" => "Missing recipient or Meta credentials"]);
+        exit;
+    }
+
+    $payload = [
+        "messaging_product" => "whatsapp",
+        "recipient_type" => "individual",
+        "to" => $to,
+        "type" => "interactive",
+        "interactive" => [
+            "type" => "call_permission_request",
+            "action" => ["name" => "call_permission_request"],
+            "body" => ["text" => $promptText]
+        ]
+    ];
+
+    list($code, $res, $err) = callMetaGraphApi("https://graph.facebook.com/v21.0/{$phoneId}/messages", $metaToken, 'POST', $payload);
+    $decoded = json_decode($res, true);
+
+    if ($db && $code >= 200 && $code < 300) {
+        $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, 'Support Agent', '📞 [Sent WhatsApp Call Permission Request]', 'outbound', 'meta_whatsapp', 'sent', ?)")
+           ->execute([$to, $res]);
+    }
+
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "http_code" => $code,
+        "response" => $decoded,
+        "error" => $decoded['error']['message'] ?? $err
+    ]);
+    exit;
+}
+
+// Route 27: List Call Logs & Active Ringing Call (/api/dashboard/calls)
+if (strpos($uri, '/api/dashboard/calls') !== false && $method === 'GET') {
+    $calls = [];
+    $activeRinging = null;
+    if ($db) {
+        $calls = $db->query("SELECT * FROM call_logs ORDER BY id DESC LIMIT 50")->fetchAll();
+        $rStmt = $db->query("SELECT * FROM call_logs WHERE status = 'ringing' AND direction = 'inbound' AND datetime(started_at) >= datetime('now', '-2 minutes') ORDER BY id DESC LIMIT 1");
+        $activeRinging = $rStmt ? $rStmt->fetch() : null;
+    }
+    echo json_encode([
+        "calls" => $calls,
+        "active_ringing" => $activeRinging ?: null
+    ]);
     exit;
 }
 

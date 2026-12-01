@@ -143,6 +143,7 @@ async def handle_meta_webhook(request: Request):
         entries = body.get("entry", [])
         for entry in entries:
             for change in entry.get("changes", []):
+                db.process_meta_calls_webhook(change)
                 val = change.get("value", {})
                 contacts = val.get("contacts", [])
                 sender_name = contacts[0].get("profile", {}).get("name", "Customer") if contacts else "Customer"
@@ -1144,6 +1145,177 @@ async def direct_chat(request: Request):
     reply, latency, engine = generate_ai_reply(msg, get_env_var("GROQ_API_KEY"), get_env_var("GROQ_MODEL", "llama-3.3-70b-versatile"))
     db.save_message(phone, "Support Agent (AI)", reply, "outbound", "simulator", "sent", None, engine, latency)
     return JSONResponse({"reply": reply, "model": engine, "latency_ms": latency})
+
+
+# ====================================================================
+# 2B. WHATSAPP CLOUD CALLING API ENDPOINTS
+# ====================================================================
+
+@app.get("/api/dashboard/calling/status")
+async def get_calling_status():
+    token = get_env_var("WHATSAPP_TOKEN")
+    phone_id = get_env_var("WHATSAPP_PHONE_NUMBER_ID")
+    if not token or not phone_id:
+        return JSONResponse({"success": False, "configured": False, "error": "WHATSAPP_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing"})
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            res = await client.get(
+                f"https://graph.facebook.com/v21.0/{phone_id}/settings",
+                headers={"Authorization": f"Bearer {token}"}
+            )
+            data = res.json()
+            return JSONResponse({
+                "success": 200 <= res.status_code < 300,
+                "configured": True,
+                "phone_number_id": phone_id,
+                "http_code": res.status_code,
+                "settings": data,
+                "calling_status": (data.get("calling") or {}).get("status", "UNKNOWN"),
+                "error": (data.get("error") or {}).get("message", "")
+            })
+    except Exception as e:
+        return JSONResponse({"success": False, "configured": True, "error": str(e)})
+
+
+@app.post("/api/dashboard/calling/enable")
+async def enable_calling_setting():
+    token = get_env_var("WHATSAPP_TOKEN")
+    phone_id = get_env_var("WHATSAPP_PHONE_NUMBER_ID")
+    if not token or not phone_id:
+        return JSONResponse({"success": False, "error": "WHATSAPP_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing"})
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            res = await client.post(
+                f"https://graph.facebook.com/v21.0/{phone_id}/settings",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={"calling": {"status": "ENABLED"}}
+            )
+            data = res.json()
+            return JSONResponse({
+                "success": 200 <= res.status_code < 300,
+                "http_code": res.status_code,
+                "response": data,
+                "error": (data.get("error") or {}).get("message", "")
+            })
+    except Exception as e:
+        return JSONResponse({"success": False, "error": str(e)})
+
+
+@app.get("/api/dashboard/calls")
+async def list_calls():
+    calls, active_ringing = db.get_call_logs(limit=50)
+    return JSONResponse({"calls": calls, "active_ringing": active_ringing})
+
+
+@app.post("/api/dashboard/calls/action")
+async def call_action(request: Request):
+    body = await request.json()
+    call_id = str(body.get("call_id", "")).strip()
+    action = str(body.get("action", "")).strip().lower()
+    sdp = body.get("sdp", "") or ""
+    token = get_env_var("WHATSAPP_TOKEN")
+    phone_id = get_env_var("WHATSAPP_PHONE_NUMBER_ID")
+
+    if not call_id or action not in ("pre_accept", "accept", "reject", "terminate"):
+        return JSONResponse({"success": False, "error": "Valid call_id and action required"}, status_code=400)
+
+    payload = {"messaging_product": "whatsapp", "call_id": call_id, "action": action}
+    if action in ("pre_accept", "accept") and sdp:
+        payload["session"] = {"sdp_type": "answer", "sdp": sdp}
+
+    http_code = 0
+    resp_data = {}
+    err_msg = ""
+    if token and phone_id:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                res = await client.post(
+                    f"https://graph.facebook.com/v21.0/{phone_id}/calls",
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                    json=payload
+                )
+                http_code = res.status_code
+                resp_data = res.json()
+                err_msg = (resp_data.get("error") or {}).get("message", "")
+        except Exception as e:
+            err_msg = str(e)
+
+    new_status = "answered" if action == "accept" else ("pre_accepted" if action == "pre_accept" else ("rejected" if action == "reject" else "completed"))
+    db.update_call_status(call_id, new_status, sdp)
+    return JSONResponse({
+        "success": (200 <= http_code < 300) or not token,
+        "http_code": http_code,
+        "action": action,
+        "response": resp_data,
+        "error": err_msg
+    })
+
+
+@app.post("/api/dashboard/calls/outbound")
+async def make_outbound_call(request: Request):
+    body = await request.json()
+    to = "".join(c for c in str(body.get("to", "")) if c.isdigit())
+    sdp = body.get("sdp", "") or ""
+    caller_name = str(body.get("caller_name", "Customer")).strip() or "Customer"
+    token = get_env_var("WHATSAPP_TOKEN")
+    phone_id = get_env_var("WHATSAPP_PHONE_NUMBER_ID")
+
+    if not to or not sdp:
+        return JSONResponse({"success": False, "error": "Recipient (to) and WebRTC SDP offer (sdp) required"}, status_code=400)
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            res = await client.post(
+                f"https://graph.facebook.com/v21.0/{phone_id}/calls",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={"messaging_product": "whatsapp", "to": to, "action": "connect", "session": {"sdp_type": "offer", "sdp": sdp}}
+            )
+            data = res.json()
+            ok = 200 <= res.status_code < 300
+            call_id = ((data.get("calls") or [{}])[0]).get("id") or f"out_{int(time.time())}"
+            if ok:
+                db.upsert_call_log(call_id=call_id, phone_number=to, caller_name=caller_name, direction="outbound", status="ringing", sdp_offer=sdp, raw_payload=data)
+                db.save_message(phone_number=to, sender_name="Support Agent", message="📞 [Outbound WhatsApp Call]", direction="outbound", channel="meta_whatsapp_call", status="sent", raw_payload=data)
+            return JSONResponse({"success": ok, "call_id": call_id, "http_code": res.status_code, "response": data, "error": (data.get("error") or {}).get("message", "")})
+    except Exception as e:
+        return JSONResponse({"success": False, "error": str(e)})
+
+
+@app.post("/api/dashboard/calls/permission")
+async def request_call_permission(request: Request):
+    body = await request.json()
+    to = "".join(c for c in str(body.get("to", "")) if c.isdigit())
+    prompt_text = str(body.get("text", "May we call you on WhatsApp to discuss your printingtask order?")).strip()
+    token = get_env_var("WHATSAPP_TOKEN")
+    phone_id = get_env_var("WHATSAPP_PHONE_NUMBER_ID")
+
+    if not to or not token or not phone_id:
+        return JSONResponse({"success": False, "error": "Missing recipient or Meta credentials"}, status_code=400)
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            res = await client.post(
+                f"https://graph.facebook.com/v21.0/{phone_id}/messages",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={
+                    "messaging_product": "whatsapp",
+                    "recipient_type": "individual",
+                    "to": to,
+                    "type": "interactive",
+                    "interactive": {
+                        "type": "call_permission_request",
+                        "action": {"name": "call_permission_request"},
+                        "body": {"text": prompt_text}
+                    }
+                }
+            )
+            data = res.json()
+            ok = 200 <= res.status_code < 300
+            if ok:
+                db.save_message(phone_number=to, sender_name="Support Agent", message="📞 [Sent WhatsApp Call Permission Request]", direction="outbound", channel="meta_whatsapp", status="sent", raw_payload=data)
+            return JSONResponse({"success": ok, "http_code": res.status_code, "response": data, "error": (data.get("error") or {}).get("message", "")})
+    except Exception as e:
+        return JSONResponse({"success": False, "error": str(e)})
 
 # ====================================================================
 

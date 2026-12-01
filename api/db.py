@@ -125,6 +125,25 @@ def init_db(force: bool = False):
             )
         """)
 
+        # WhatsApp Cloud Calling Logs Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS call_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                call_id TEXT NOT NULL UNIQUE,
+                phone_number TEXT NOT NULL,
+                caller_name TEXT DEFAULT 'Customer',
+                direction TEXT NOT NULL DEFAULT 'inbound',
+                status TEXT NOT NULL DEFAULT 'ringing',
+                sdp_offer TEXT,
+                sdp_answer TEXT,
+                duration_seconds INTEGER DEFAULT 0,
+                raw_payload TEXT,
+                started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                ended_at TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
         # Seed default support templates if empty
         cursor.execute("SELECT COUNT(*) as count FROM templates")
         if cursor.fetchone()["count"] == 0:
@@ -1018,3 +1037,176 @@ def update_contact_profile(phone_number: str, notes: str = None, tags: str = Non
     except Exception as e:
         print(f"[DB] Error updating contact profile: {e}")
         return False
+
+
+def upsert_call_log(call_id: str, phone_number: str, caller_name: str = "Customer",
+                    direction: str = "inbound", status: str = "ringing",
+                    sdp_offer: str = "", sdp_answer: str = "",
+                    duration_seconds: int = 0, raw_payload: dict = None,
+                    ended: bool = False):
+    """Insert or update a WhatsApp Cloud Calling record."""
+    try:
+        init_db()
+        conn = get_connection()
+        cursor = conn.cursor()
+        clean_phone = "".join(c for c in str(phone_number) if c.isdigit())
+        payload_str = json.dumps(raw_payload) if isinstance(raw_payload, (dict, list)) else (raw_payload or "")
+
+        if ended:
+            cursor.execute("""
+                INSERT INTO call_logs (call_id, phone_number, caller_name, direction, status, sdp_offer, sdp_answer, duration_seconds, raw_payload, ended_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT(call_id) DO UPDATE SET
+                    status = excluded.status,
+                    duration_seconds = MAX(duration_seconds, excluded.duration_seconds),
+                    raw_payload = excluded.raw_payload,
+                    ended_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (call_id, clean_phone, caller_name, direction, status, sdp_offer, sdp_answer, duration_seconds, payload_str))
+        else:
+            cursor.execute("""
+                INSERT INTO call_logs (call_id, phone_number, caller_name, direction, status, sdp_offer, sdp_answer, duration_seconds, raw_payload, started_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT(call_id) DO UPDATE SET
+                    status = excluded.status,
+                    sdp_offer = CASE WHEN excluded.sdp_offer != '' THEN excluded.sdp_offer ELSE sdp_offer END,
+                    sdp_answer = CASE WHEN excluded.sdp_answer != '' THEN excluded.sdp_answer ELSE sdp_answer END,
+                    raw_payload = excluded.raw_payload,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (call_id, clean_phone, caller_name, direction, status, sdp_offer, sdp_answer, duration_seconds, payload_str))
+
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"[DB] Error upserting call log: {e}")
+        return False
+
+
+def update_call_status(call_id: str, status: str, sdp_answer: str = ""):
+    """Update call status (answered, rejected, completed, etc.)."""
+    try:
+        init_db()
+        conn = get_connection()
+        cursor = conn.cursor()
+        if status in ("completed", "rejected", "missed", "failed"):
+            cursor.execute("""
+                UPDATE call_logs SET status = ?, ended_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                WHERE call_id = ?
+            """, (status, call_id))
+        else:
+            cursor.execute("""
+                UPDATE call_logs SET status = ?, sdp_answer = CASE WHEN ? != '' THEN ? ELSE sdp_answer END, updated_at = CURRENT_TIMESTAMP
+                WHERE call_id = ?
+            """, (status, sdp_answer, sdp_answer, call_id))
+        conn.commit()
+        conn.close()
+        return True
+    except Exception as e:
+        print(f"[DB] Error updating call status: {e}")
+        return False
+
+
+def get_call_logs(limit: int = 50):
+    """Fetch recent call logs and any currently ringing inbound call."""
+    try:
+        init_db()
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM call_logs ORDER BY id DESC LIMIT ?", (limit,))
+        calls = [dict(r) for r in cursor.fetchall()]
+        cursor.execute("""
+            SELECT * FROM call_logs
+            WHERE status = 'ringing' AND direction = 'inbound'
+              AND datetime(started_at) >= datetime('now', '-2 minutes')
+            ORDER BY id DESC LIMIT 1
+        """)
+        row = cursor.fetchone()
+        active_ringing = dict(row) if row else None
+        conn.close()
+        return calls, active_ringing
+    except Exception as e:
+        print(f"[DB] Error fetching call logs: {e}")
+        return [], None
+
+
+def process_meta_calls_webhook(change: dict):
+    """Process Meta WhatsApp Cloud Calling webhook change object."""
+    val = change.get("value", {}) or {}
+    contacts = val.get("contacts", []) or []
+    sender_name = contacts[0].get("profile", {}).get("name", "Customer") if contacts else "Customer"
+
+    for call in val.get("calls", []) or []:
+        call_id = call.get("id")
+        if not call_id:
+            continue
+        event = str(call.get("event", "")).lower()
+        raw_dir = str(call.get("direction", "USER_INITIATED")).upper()
+        direction = "outbound" if raw_dir == "BUSINESS_INITIATED" else "inbound"
+        call_phone = call.get("from", "") if direction == "inbound" else call.get("to", "")
+        call_phone = "".join(c for c in str(call_phone) if c.isdigit())
+        sdp_offer = (call.get("session") or {}).get("sdp", "")
+        raw_status = str(call.get("status", "")).upper()
+        try:
+            duration_sec = int(call.get("duration") or 0)
+        except Exception:
+            duration_sec = 0
+
+        if not call_phone:
+            continue
+
+        if event == "connect":
+            upsert_call_log(
+                call_id=call_id,
+                phone_number=call_phone,
+                caller_name=sender_name,
+                direction=direction,
+                status="ringing",
+                sdp_offer=sdp_offer,
+                raw_payload=call,
+                ended=False
+            )
+            save_message(
+                phone_number=call_phone,
+                sender_name=sender_name,
+                message="📞 [Incoming WhatsApp Call]",
+                direction=direction,
+                channel="meta_whatsapp_call",
+                raw_payload=call
+            )
+        elif event == "terminate" or raw_status in ("COMPLETED", "REJECTED", "FAILED", "MISSED", "TERMINATED"):
+            final_status = "completed"
+            if raw_status == "REJECTED":
+                final_status = "rejected"
+            elif raw_status == "FAILED":
+                final_status = "failed"
+            elif duration_sec == 0:
+                # Check if previously ringing
+                try:
+                    conn = get_connection()
+                    cur = conn.cursor()
+                    cur.execute("SELECT status FROM call_logs WHERE call_id = ?", (call_id,))
+                    prev = cur.fetchone()
+                    conn.close()
+                    if prev and prev["status"] == "ringing":
+                        final_status = "missed"
+                except Exception:
+                    pass
+            upsert_call_log(
+                call_id=call_id,
+                phone_number=call_phone,
+                caller_name=sender_name,
+                direction=direction,
+                status=final_status,
+                duration_seconds=duration_sec,
+                raw_payload=call,
+                ended=True
+            )
+
+    if change.get("field") == "calls":
+        for c_status in val.get("statuses", []) or []:
+            c_id = c_status.get("id")
+            st = str(c_status.get("status", "")).lower()
+            if c_id and st:
+                mapped = "answered" if st == "accepted" else ("completed" if st == "terminated" else st)
+                update_call_status(c_id, mapped)
