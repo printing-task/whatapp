@@ -2119,8 +2119,7 @@ function deleteChatFromMenu() {
                     body: JSON.stringify(bodyPayload)
                 });
                 if (res.ok) {
-                    if (currentUser && businessName) {
-                        currentUser.business_name = businessName;
+                    if (businessName) {
                         const brandTitle = document.getElementById('header-brand-title');
                         if (brandTitle) brandTitle.textContent = `${businessName} Desk`;
                     }
