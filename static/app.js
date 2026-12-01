@@ -26,17 +26,9 @@ async function bootstrapAuthAndDashboard() {
 }
 
 async function refreshBillingUI(billingObj = null) {
+    // Billing endpoint disabled for standalone Hostinger deployment
+    if (!billingObj) return;
     let b = billingObj;
-    if (!b && isAuthenticated) {
-        try {
-            const res = await fetch('/api/billing/status');
-            if (res.ok) {
-                const data = await res.json();
-                b = data.billing;
-            }
-        } catch (_) {}
-    }
-    if (!b) return;
     currentBilling = b;
 
     const coins = Math.floor(Number((b.wallet && b.wallet.balance) || 0));
