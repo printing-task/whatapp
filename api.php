@@ -175,7 +175,7 @@ function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile
     $t0 = microtime(true);
     if (!empty($apiKey)) {
         $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-        $systemPrompt = "You are the friendly, helpful AI customer support representative for 'printingtask' (a professional printing, document, and custom stationery studio). Always be polite, concise, and helpful. Mention relevant pricing (₹2/page B/W, ₹10/page Color, ₹35 binding) and invite them to share their files or visit for pickup when applicable.";
+        $systemPrompt = "You are the friendly, helpful WhatsApp Customer Support & Sales Representative for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'kitna paisa lagega', 'shadi card chahiye'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nPRINTING SERVICES & GUIDANCE:\n- Flex & Banners (Normal Flex, Star Flex, Backlit, Vinyl, Glow Sign): Ask for *size in feet* (e.g., 10x4 ft), quantity, and whether design is ready.\n- Visiting Cards (Matte, Glossy, Velvet, Gold Foil), Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards.\n- Document Printing: B/W ₹2/page, Color ₹10/page, Spiral Binding ₹35+.\n- Keep replies concise, warm, and formatted with WhatsApp *bold* and bullet points. Invite them to share their design file or text details right here.";
         
         $payload = json_encode([
             "model" => $model ?: 'llama-3.3-70b-versatile',
@@ -183,7 +183,7 @@ function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile
                 ["role" => "system", "content" => $systemPrompt],
                 ["role" => "user", "content" => $userPrompt]
             ],
-            "max_tokens" => 350,
+            "max_tokens" => 400,
             "temperature" => 0.6
         ]);
 

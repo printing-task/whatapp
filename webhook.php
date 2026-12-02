@@ -98,7 +98,7 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile')
     // If Groq API key is configured, call Groq
     if (!empty($apiKey) && strpos($apiKey, 'gsk_your') === false) {
         $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-        $systemPrompt = "You are a professional, helpful, polite, and efficient Customer Support Representative chatting with a client on WhatsApp for printingtask (a professional printing, document, and custom printing services company).\nGreet customers warmly, answer questions about color/BW printing, posters, banners, binding, lamination, and appointments. Keep replies concise and formatted with friendly WhatsApp markdown (*bold*, bullet points).";
+        $systemPrompt = "You are the friendly, helpful WhatsApp Customer Support & Sales Representative for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'kitna paisa lagega', 'shadi card chahiye'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nPRINTING SERVICES & GUIDANCE:\n- Flex & Banners (Normal Flex, Star Flex, Backlit, Vinyl, Glow Sign): Ask for *size in feet* (e.g., 10x4 ft), quantity, and whether design is ready.\n- Visiting Cards (Matte, Glossy, Velvet, Gold Foil), Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards.\n- Document Printing: B/W ₹2/page, Color ₹10/page, Spiral Binding ₹35+.\n- Keep replies concise, warm, and formatted with WhatsApp *bold* and bullet points. Invite them to share their design file or text details right here.";
 
         $payload = json_encode([
             "model" => $model,
@@ -106,7 +106,7 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile')
                 ["role" => "system", "content" => $systemPrompt],
                 ["role" => "user", "content" => $userPrompt]
             ],
-            "max_tokens" => 350,
+            "max_tokens" => 400,
             "temperature" => 0.6
         ]);
 
@@ -129,10 +129,25 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile')
         }
     }
 
-    // Smart Fallback
-    $p = strtolower(trim($userPrompt));
+    // Smart Multilingual Fallback (Hindi / Hinglish / English)
+    $p = mb_strtolower(trim($userPrompt), 'UTF-8');
+    $isDevanagari = preg_match('/[\x{0900}-\x{097F}]/u', $userPrompt);
+    $isHinglish = preg_match('/\b(muje|mujhe|bana|banwana|banao|karwana|chahiye|kitna|kya|kaise|hai|hain|paisa|rupay|bhai|sir|ji|shadi|karna|dena|bhejo|dikhao|mera|meri)\b/i', $p);
 
-    if (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me)/i', $p)) {
+    if (preg_match('/(flex|banner|vinyl|board|hoarding|poster|फ्लेक्स|बैनर)/iu', $p)) {
+        if ($isDevanagari) {
+            return "🖨️ *printingtask फ्लेक्स और बैनर प्रिंटिंग*\n\nनमस्ते! जी बिल्कुल, हम सभी प्रकार के *Flex Banner, Star Flex, Vinyl और Glow Sign Board* बनाते हैं।\n\nकृपया ये 3 जानकारी भेजें ताकि हम आपको सही रेट बता सकें:\n• *साइज (Size):* जैसे 10x4 फीट या 6x3 फीट\n• *क्वालिटी:* Normal Flex या Star Flex\n• *डिजाइन:* क्या आपके पास डिजाइन तैयार है या हम बनाएं?\n\n👉 आप यहीं WhatsApp पर मैटर या फोटो भेज सकते हैं!";
+        }
+        if ($isHinglish) {
+            return "🖨️ *printingtask Flex & Banner Printing*\n\nNamaste! Ji bilkul, hum har tarah ke *Flex Banner, Star Flex, Vinyl aur Glow Sign Board* print karte hain.\n\nExact rate batane ke liye bas yeh 3 details bhej dijiye:\n• *Size (Feet me):* jaise 10x4 ft ya 6x3 ft\n• *Quality:* Normal Flex ya Star Flex\n• *Design:* Aapke paas design ready hai ya hum design banayein?\n\n👉 Aap apna matter ya sample photo yahin WhatsApp par bhej sakte hain!";
+        }
+        return "🖨️ *printingtask Flex & Banner Printing*\n\nYes! We print *Normal Flex, Star Flex, Vinyl, and Glow Sign Boards*.\n\nPlease share:\n• *Size in feet* (e.g., 10x4 ft)\n• *Quantity & Quality* (Normal / Star Flex)\n• *Design:* Ready file or custom design needed?\n\n👉 Send your details or file right here for an instant quote!";
+    }
+
+    if (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me|baat karni|baat karo|बात)/iu', $p)) {
+        if ($isDevanagari || $isHinglish) {
+            return "👤 *printingtask सपोर्ट टीम से जुड़ रहे हैं*\n\nहमने आपका मैसेज हमारी टीम को भेज दिया है। हमारे डिजाइनर/एजेंट जल्द ही आपसे यहीं बात करेंगे!\n\nआप तब तक अपनी प्रिंटिंग डिटेल्स या फाइल यहाँ भेज सकते हैं।";
+        }
         return "👤 *Connecting to printingtask Support Team*\n\nI've flagged this conversation for our team. A human specialist is reviewing your message and will respond here shortly.\n\nFeel free to share any files or order details in the meantime!";
     }
 
@@ -140,12 +155,22 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile')
         return "📅 *printingtask Booking Request*\n\nThank you for contacting printingtask! I've logged your request.\n\n• Please reply with your preferred date and time\n• Specify if you need printing, consultation, or custom tasks\n\nOur team will confirm your slot right away!";
     }
 
-    if (preg_match('/(price|cost|rate|quote|how much|charges|estimate)/i', $p)) {
-        return "💰 *printingtask Pricing Guide*\n\nHere is our standard rate breakdown:\n• *B/W Printing:* ₹2 / page\n• *Color Printing:* ₹10 / page\n• *Spiral Binding:* Starting at ₹35\n• *Posters & Banners:* Custom sizing available\n\n👉 Send us your file or specs for an exact quote!";
+    if (preg_match('/(price|cost|rate|quote|how much|charges|estimate|kitna|paisa|रेट्स|रेट|कितना)/iu', $p)) {
+        if ($isDevanagari || $isHinglish) {
+            return "💰 *printingtask प्रिंटिंग रेट गाइड*\n\nहमारे शुरुआती रेट्स:\n• *B/W प्रिंटिंग:* ₹2 / पेज\n• *कलर प्रिंटिंग:* ₹10 / पेज\n• *स्पाइरल बाइंडिंग:* ₹35 से शुरू\n• *विजिटिंग कार्ड, फ्लेक्स बैनर, शादी कार्ड, बिल बुक:* साइज और क्वांटिटी के हिसाब से बेस्ट रेट\n\n👉 आपको क्या प्रिंट करवाना है और कितनी क्वांटिटी चाहिए? बताइए, हम तुरंत कोटेशन भेजते हैं!";
+        }
+        return "💰 *printingtask Pricing Guide*\n\nHere is our standard rate breakdown:\n• *B/W Printing:* ₹2 / page\n• *Color Printing:* ₹10 / page\n• *Spiral Binding:* Starting at ₹35\n• *Flex Banners, Visiting Cards & Wedding Cards:* Custom sizing available\n\n👉 Send us your file or specs for an exact quote!";
     }
 
-    if (preg_match('/(hi|hello|hey|namaste|good morning|good evening)/i', $p)) {
-        return "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Document & Color Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!";
+    if (preg_match('/(hi|hello|hey|namaste|good morning|good evening|नमस्ते|हेलो)/iu', $p)) {
+        if ($isDevanagari || $isHinglish) {
+            return "👋 *नमस्ते! printingtask में आपका स्वागत है*\n\nबताइए आज हम आपकी क्या मदद कर सकते हैं?\n• 🖨️ फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, पम्फलेट\n• 📄 डॉक्यूमेंट प्रिंटिंग और बाइंडिंग\n• 📦 ऑर्डर स्टेटस और डिलीवरी\n\nअपनी जरूरत या फाइल यहीं भेजें!";
+        }
+        return "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Flex Banners, Visiting Cards & Document Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!";
+    }
+
+    if ($isDevanagari || $isHinglish) {
+        return "🙏 *printingtask* में संपर्क करने के लिए धन्यवाद!\n\nहमें आपका मैसेज मिल गया है। कृपया बताएं आपको क्या प्रिंट करवाना है (जैसे *फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, बिल बुक*) और साइज/क्वांटिटी क्या रहेगी — हमारी टीम तुरंत रिप्लाई करेगी!";
     }
 
     return "Thank you for contacting *printingtask*! 📄\n\nWe have received your message. A customer support representative will assist you with your printing order or inquiry right away. If you have a document or photo to print, feel free to send it here!";

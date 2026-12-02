@@ -5,24 +5,82 @@ from groq import Groq
 
 logger = logging.getLogger("bot_engine")
 
-CUSTOMER_SUPPORT_SYSTEM_PROMPT = """You are a professional, helpful, polite, and efficient Customer Support Representative chatting with a client on WhatsApp for printingtask (a professional printing, document, and custom printing services company).
-Your goals:
-1. Greet customers warmly as the printingtask support agent and answer their questions clearly and concisely.
-2. Assist with booking appointments, consultations, service orders, and printing tasks (color/BW documents, posters, flyers, banners, business cards, binding, lamination, and custom design).
-3. Provide accurate pricing guidance, turnaround times, and order status help for printingtask.
-4. If the customer asks for a human agent or has an unresolved complex issue, assure them that a printingtask specialist is notified.
-5. Format your responses with clean, readable WhatsApp markdown (e.g. *bold*, • bullet points, and friendly emojis).
-6. Keep replies concise, conversational, and easy to read on mobile devices."""
+CUSTOMER_SUPPORT_SYSTEM_PROMPT = """You are the friendly, helpful WhatsApp Customer Support & Sales Representative for *printingtask* (a commercial printing press & custom design studio in India).
+
+CRITICAL LANGUAGE RULE:
+- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:
+  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).
+  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'kitna paisa lagega', 'shadi card chahiye'), reply in natural, friendly Hinglish (Roman Hindi).
+  3. If the customer writes in English, reply in English.
+- Never reply in English when the customer is speaking Hindi or Hinglish.
+
+PRINTING SERVICES & GUIDANCE:
+- Flex & Banners (Normal Flex, Star Flex, Backlit, Vinyl, Glow Sign): Ask for *size in feet* (e.g., 10x4 ft), quantity, and whether design is ready.
+- Visiting Cards (Matte, Glossy, Velvet, Gold Foil), Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards.
+- Document Printing: B/W ₹2/page, Color ₹10/page, Spiral Binding ₹35+.
+- Keep replies concise, warm, and formatted with WhatsApp *bold* and bullet points. Invite them to share their design file or text details right here."""
+
+def _detect_lang(text: str) -> str:
+    if any('\u0900' <= ch <= '\u097F' for ch in text):
+        return "hi"
+    hinglish_words = {
+        "muje", "mujhe", "bana", "banwana", "banao", "karwana", "chahiye", "kitna",
+        "kya", "kaise", "hai", "hain", "paisa", "rupay", "bhai", "shadi", "karna",
+        "dena", "bhejo", "dikhao", "mera", "meri", "karo", "chahie", "lagta", "lagega"
+    }
+    tokens = set(text.lower().replace("?", "").replace("!", "").split())
+    if tokens & hinglish_words:
+        return "hinglish"
+    return "en"
 
 def run_smart_customer_support_fallback(user_prompt: str) -> str:
     """
     Dedicated Customer Support Agent fallback logic for printingtask.
-    Handles common customer service inquiries when offline or without API key.
+    Handles Hindi, Hinglish, and English inquiries when offline or without API key.
     """
     p = user_prompt.lower().strip()
+    lang = _detect_lang(user_prompt)
+
+    # Flex / Banner / Vinyl / Board
+    if any(w in p for w in ["flex", "banner", "vinyl", "board", "hoarding", "poster", "फ्लेक्स", "बैनर"]):
+        if lang == "hi":
+            return (
+                "🖨️ *printingtask फ्लेक्स और बैनर प्रिंटिंग*\n\n"
+                "नमस्ते! जी बिल्कुल, हम सभी प्रकार के *Flex Banner, Star Flex, Vinyl और Glow Sign Board* बनाते हैं।\n\n"
+                "कृपया ये 3 जानकारी भेजें ताकि हम आपको सही रेट बता सकें:\n"
+                "• *साइज (Size):* जैसे 10x4 फीट या 6x3 फीट\n"
+                "• *क्वालिटी:* Normal Flex या Star Flex\n"
+                "• *डिजाइन:* क्या आपके पास डिजाइन तैयार है या हम बनाएं?\n\n"
+                "👉 आप यहीं WhatsApp पर मैटर या फोटो भेज सकते हैं!"
+            )
+        if lang == "hinglish":
+            return (
+                "🖨️ *printingtask Flex & Banner Printing*\n\n"
+                "Namaste! Ji bilkul, hum har tarah ke *Flex Banner, Star Flex, Vinyl aur Glow Sign Board* print karte hain.\n\n"
+                "Exact rate batane ke liye bas yeh 3 details bhej dijiye:\n"
+                "• *Size (Feet me):* jaise 10x4 ft ya 6x3 ft\n"
+                "• *Quality:* Normal Flex ya Star Flex\n"
+                "• *Design:* Aapke paas design ready hai ya hum design banayein?\n\n"
+                "👉 Aap apna matter ya sample photo yahin WhatsApp par bhej sakte hain!"
+            )
+        return (
+            "🖨️ *printingtask Flex & Banner Printing*\n\n"
+            "Yes! We print *Normal Flex, Star Flex, Vinyl, and Glow Sign Boards*.\n\n"
+            "Please share:\n"
+            "• *Size in feet* (e.g., 10x4 ft)\n"
+            "• *Quantity & Quality* (Normal / Star Flex)\n"
+            "• *Design:* Ready file or custom design needed?\n\n"
+            "👉 Send your details or file right here for an instant quote!"
+        )
     
     # Human Agent Handover Request
-    if any(w in p for w in ["human", "agent", "person", "representative", "specialist", "talk to someone", "call me"]):
+    if any(w in p for w in ["human", "agent", "person", "representative", "specialist", "talk to someone", "call me", "baat", "बात"]):
+        if lang in ("hi", "hinglish"):
+            return (
+                "👤 *printingtask सपोर्ट टीम से जुड़ रहे हैं*\n\n"
+                "हमने आपका मैसेज हमारी टीम को भेज दिया है। हमारे डिजाइनर/एजेंट जल्द ही आपसे यहीं बात करेंगे!\n\n"
+                "आप तब तक अपनी प्रिंटिंग डिटेल्स या फाइल यहाँ भेज सकते हैं।"
+            )
         return (
             "👤 *Connecting to printingtask Support Team*\n\n"
             "I've flagged this conversation for our printingtask team. A human specialist is reviewing your message and will respond here shortly.\n\n"
@@ -41,7 +99,16 @@ def run_smart_customer_support_fallback(user_prompt: str) -> str:
         )
 
     # Printing & Task Services
-    if any(w in p for w in ["print", "task", "service", "document", "paper", "poster", "banner", "flyer", "card", "binding"]):
+    if any(w in p for w in ["print", "task", "service", "document", "paper", "flyer", "card", "binding", "shadi", "visiting", "pamphlet", "bill", "stamp", "कार्ड"]):
+        if lang in ("hi", "hinglish"):
+            return (
+                "🖨️ *printingtask प्रिंटिंग सेवाएं*\n\n"
+                "हम हर तरह की कस्टम प्रिंटिंग करते हैं:\n"
+                "• विजिटिंग कार्ड, शादी कार्ड, पम्फलेट और ब्रोशर\n"
+                "• फ्लेक्स बैनर, विनाइल और ग्लो साइन बोर्ड\n"
+                "• बिल बुक, लेटरहेड, रबर स्टैम्प और बाइंडिंग\n\n"
+                "👉 *आगे बढ़ने के लिए:* अपनी फाइल, फोटो या साइज/क्वांटिटी यहीं भेजें!"
+            )
         return (
             "🖨️ *printingtask Document & Print Services*\n\n"
             "We handle all custom printing and document tasks at printingtask:\n"
@@ -53,14 +120,24 @@ def run_smart_customer_support_fallback(user_prompt: str) -> str:
         )
 
     # Pricing & Quotes
-    if any(w in p for w in ["price", "cost", "rate", "quote", "how much", "charges", "estimate"]):
+    if any(w in p for w in ["price", "cost", "rate", "quote", "how much", "charges", "estimate", "kitna", "paisa", "कितना", "रेट"]):
+        if lang in ("hi", "hinglish"):
+            return (
+                "💰 *printingtask प्रिंटिंग रेट गाइड*\n\n"
+                "हमारे शुरुआती रेट्स:\n"
+                "• *B/W प्रिंटिंग:* ₹2 / पेज\n"
+                "• *कलर प्रिंटिंग:* ₹10 / पेज\n"
+                "• *स्पाइरल बाइंडिंग:* ₹35 से शुरू\n"
+                "• *फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड:* साइज और क्वांटिटी के हिसाब से बेस्ट रेट\n\n"
+                "👉 आपको क्या प्रिंट करवाना है और कितनी क्वांटिटी चाहिए? बताइए!"
+            )
         return (
             "💰 *printingtask Pricing Guide*\n\n"
             "Here is our standard rate breakdown:\n"
-            "• *B/W Printing:* $0.05 / page\n"
-            "• *High Quality Color:* $0.25 / page\n"
-            "• *Business Cards (Set of 100):* from $15\n"
-            "• *Custom Task / Design:* Based on project specifications\n\n"
+            "• *B/W Printing:* ₹2 / page\n"
+            "• *Color Printing:* ₹10 / page\n"
+            "• *Spiral Binding:* Starting at ₹35\n"
+            "• *Flex Banners & Visiting Cards:* Custom sizing & bulk rates available\n\n"
             "Reply with your quantity or task details to get an exact quote!"
         )
 
@@ -79,7 +156,16 @@ def run_smart_customer_support_fallback(user_prompt: str) -> str:
         )
 
     # Greetings
-    if any(w in p for w in ["hi", "hello", "hey", "hola", "good morning", "good evening", "namaste", "start"]):
+    if any(w in p for w in ["hi", "hello", "hey", "hola", "good morning", "good evening", "namaste", "start", "नमस्ते"]):
+        if lang in ("hi", "hinglish"):
+            return (
+                "👋 *नमस्ते! printingtask में आपका स्वागत है*\n\n"
+                "बताइए आज हम आपकी क्या मदद कर सकते हैं?\n"
+                "• 🖨️ फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, पम्फलेट\n"
+                "• 📄 डॉक्यूमेंट प्रिंटिंग और बाइंडिंग\n"
+                "• 📦 ऑर्डर स्टेटस और डिलीवरी\n\n"
+                "अपनी जरूरत या फाइल यहीं भेजें!"
+            )
         return (
             "👋 *Welcome to printingtask!*\n\n"
             "Hello! I am your printingtask AI Assistant. How can I assist you today?\n\n"
@@ -89,6 +175,13 @@ def run_smart_customer_support_fallback(user_prompt: str) -> str:
             "4️⃣ *Track an Existing Order*\n"
             "5️⃣ *Speak with a Human Representative*\n\n"
             "Simply reply with your query!"
+        )
+
+    if lang in ("hi", "hinglish"):
+        return (
+            "🙏 *printingtask* में संपर्क करने के लिए धन्यवाद!\n\n"
+            f"हमें आपका मैसेज मिल गया है: \"{user_prompt}\"\n\n"
+            "कृपया बताएं आपको क्या प्रिंट करवाना है (जैसे *फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, बिल बुक*) और साइज/क्वांटिटी क्या रहेगी — हमारी टीम तुरंत रिप्लाई करेगी!"
         )
 
     # General Helpful Support Response
