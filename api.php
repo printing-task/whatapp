@@ -1482,7 +1482,7 @@ if (strpos($uri, '/api/dashboard/calls') !== false && $method === 'GET') {
 // Route 28: Official Meta WhatsApp Templates (GET list with status, POST create on Meta, DELETE) (/api/dashboard/meta-templates)
 if (strpos($uri, '/api/dashboard/meta-templates') !== false) {
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
-    $wabaId = $env['WHATSAPP_WABA_ID'] ?? '1795240688023146';
+    $wabaId = $env['WHATSAPP_WABA_ID'] ?? '1554115966471758';
     if (empty($metaToken)) {
         echo json_encode(["success" => false, "templates" => [], "error" => "WHATSAPP_TOKEN not set"]);
         exit;
