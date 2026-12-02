@@ -2069,7 +2069,10 @@ function deleteChatFromMenu() {
                         const data = await res.json();
                         const tpls = data.templates || [];
                         if (tpls.length > 0) {
-                            sel.innerHTML = tpls.map(t => `<option value="${escapeHtml(t.name)}|${escapeHtml(t.language || 'en_US')}">${escapeHtml(t.name)} (${escapeHtml(t.language || 'en_US')} • ${escapeHtml(t.category || 'TEMPLATE')})</option>`).join('') + '<option value="">-- None (Only save customer) --</option>';
+                            sel.innerHTML = tpls.map(t => {
+                                const hasVar = (t.body_text || '').includes('{{1}}') ? '1' : '0';
+                                return `<option value="${escapeHtml(t.name)}|${escapeHtml(t.language || 'en_US')}|${hasVar}">${escapeHtml(t.name)} (${escapeHtml(t.language || 'en_US')} • ${escapeHtml(t.category || 'TEMPLATE')})</option>`;
+                            }).join('') + '<option value="">-- None (Only save customer) --</option>';
                         }
                     }
                 } catch (_) {}
@@ -2117,7 +2120,8 @@ function deleteChatFromMenu() {
                 // If user selected a Meta Approved Template OR entered custom text, dispatch via Broadcast/Meta engine
                 const tplVal = (document.getElementById('add-cust-template')?.value || '').trim();
                 if (tplVal || firstMsg) {
-                    const [tplName, tplLang] = tplVal ? tplVal.split('|') : ['', 'en_US'];
+                    const [tplName, tplLang, hasVar] = tplVal ? tplVal.split('|') : ['', 'en_US', '0'];
+                    const tplParams = (hasVar === '1') ? [name || 'Customer'] : [];
                     const sendRes = await fetch('/api/dashboard/broadcast', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -2128,6 +2132,7 @@ function deleteChatFromMenu() {
                                 category: category,
                                 template_name: tplName || '',
                                 template_language: tplLang || 'en_US',
+                                template_params: tplParams,
                                 message: firstMsg || (tplName ? `📋 [Template: ${tplName}]` : '')
                             }],
                             send_via_meta: true,
