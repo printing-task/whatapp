@@ -1161,7 +1161,16 @@ function deleteChatFromMenu() {
                 });
 
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
                     input.value = '';
+                    if (sendViaMeta && data.meta_sent === false) {
+                        const rawResp = typeof data.api_response === 'string' ? data.api_response : JSON.stringify(data.api_response || '');
+                        if (rawResp.includes('131047') || rawResp.toLowerCase().includes('re-engagement')) {
+                            alert("⚠️ WhatsApp 24-Hour Rule: This new customer hasn't messaged you yet, so Meta blocks free-text messages.\n\n👉 Please use 'Insert Template' (or Templates tab) to send an approved WhatsApp Template first!");
+                        } else {
+                            alert("⚠️ Message saved locally, but Meta could not deliver it:\n" + rawResp.slice(0, 220));
+                        }
+                    }
                 } else {
                     const err = await res.json();
                     alert("Error: " + (err.error || 'Failed to send message'));
@@ -2020,7 +2029,7 @@ function deleteChatFromMenu() {
                 currentPhone = rawPhone;
                 currentContactName = name;
                 await fetchData(true);
-                selectConversation(rawPhone, name);
+                await selectChat(rawPhone, name, 'meta_whatsapp');
             } catch (err) {
                 alert('Error adding customer: ' + err.message);
             } finally {
