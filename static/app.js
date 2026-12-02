@@ -532,7 +532,7 @@ function deleteChatFromMenu() {
 
         function switchTab(tab) {
             activeTab = tab;
-            ['chats', 'analytics', 'testai', 'templates', 'bookings', 'webhooks', 'broadcast', 'calls'].forEach(t => {
+            ['chats', 'analytics', 'testai', 'templates', 'bookings', 'webhooks', 'broadcast', 'calls', 'catalog'].forEach(t => {
                 const view = document.getElementById('view-' + t);
                 const btn = document.getElementById('tab-btn-' + t);
                 if (view) {
@@ -557,9 +557,11 @@ function deleteChatFromMenu() {
             if (tab === 'bookings') fetchBookings();
             if (tab === 'webhooks') fetchWebhooks();
             if (tab === 'calls') { fetchCallLogs(); checkCallingApiStatus(); }
+            if (tab === 'catalog') { fetchMetaCatalog(); }
             if (tab === 'broadcast') {
                 if (typeof initCampaignDefaults === 'function') initCampaignDefaults();
                 populateBroadcastTemplateDropdown();
+                populateBroadcastMetaTemplates();
                 loadLeadsTable();
                 updateBroadcastContactsCount();
             }
@@ -3936,13 +3938,15 @@ function deleteChatFromMenu() {
 
             const validNumbers = parseBroadcastNumbers(numInput.value);
             const message = (msgInput.value || '').trim();
+            const metaTplVal = (document.getElementById('broadcast-meta-template-select')?.value || '').trim();
+            const [tplName, tplLang, tplHasVar] = metaTplVal ? metaTplVal.split('|') : ['', 'en_US', '0'];
 
             if (validNumbers.length === 0) {
                 alert('Please enter at least one valid 10+ digit phone number.');
                 return;
             }
-            if (!message) {
-                alert('Please write a message before broadcasting.');
+            if (!message && !tplName) {
+                alert('Please select an Official Meta Approved Template OR write a message before broadcasting.');
                 return;
             }
 
@@ -3970,6 +3974,9 @@ function deleteChatFromMenu() {
                         phone_numbers: validNumbers,
                         recipient_names: directoryNames,
                         message: message,
+                        template_name: tplName || '',
+                        template_language: tplLang || 'en_US',
+                        template_has_var: tplHasVar === '1',
                         send_via_meta: sendMeta,
                         add_as_leads: saveLeads,
                         lead_source: 'Bulk Broadcast'
@@ -4497,4 +4504,138 @@ function deleteChatFromMenu() {
             waActiveCall = null;
             const popup = document.getElementById('wa-call-popup');
             if (popup) popup.classList.add('hidden');
+        }
+
+        // ====================================================================
+        // BULK META TEMPLATES & META PRODUCT CATALOG MANAGER
+        // ====================================================================
+        let activeMetaCatalogId = '';
+
+        async function populateBroadcastMetaTemplates() {
+            const sel = document.getElementById('broadcast-meta-template-select');
+            if (!sel) return;
+            try {
+                const res = await fetch('/api/dashboard/meta-templates');
+                if (!res.ok) return;
+                const data = await res.json();
+                const approved = data.templates || [];
+                const opts = approved.map(t => {
+                    const hasVar = (t.body_text || '').includes('{{1}}') ? '1' : '0';
+                    return `<option value="${escapeHtml(t.name)}|${escapeHtml(t.language || 'en_US')}|${hasVar}">✅ ${escapeHtml(t.name)} (${escapeHtml(t.language || 'en_US')} • ${escapeHtml(t.category || 'TEMPLATE')})</option>`;
+                }).join('');
+                sel.innerHTML = opts + '<option value="">-- None (Send free-text below — only delivers if 24h window open) --</option>';
+            } catch (_) {}
+        }
+
+        async function fetchMetaCatalog() {
+            const badge = document.getElementById('catalog-status-badge');
+            const grid = document.getElementById('catalog-products-grid');
+            if (badge) badge.textContent = 'Checking...';
+            try {
+                const res = await fetch('/api/dashboard/catalog');
+                const data = await res.json();
+                activeMetaCatalogId = data.active_catalog_id || '';
+                if (badge) {
+                    if (activeMetaCatalogId) {
+                        badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200';
+                        badge.textContent = `Catalog ID: ${activeMetaCatalogId}`;
+                    } else {
+                        badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700 border border-amber-200';
+                        badge.textContent = 'No Meta Catalog Yet';
+                    }
+                }
+                if (!grid) return;
+                const prods = data.products || [];
+                if (!activeMetaCatalogId) {
+                    grid.innerHTML = `<div class="col-span-full p-5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600">No Meta Product Catalog found yet for Business <code>${escapeHtml(data.business_id || '')}</code>. Click <b>Create Meta Catalog</b> above to create one!${data.error ? '<br><span class="text-red-500">' + escapeHtml(data.error) + '</span>' : ''}</div>`;
+                    return;
+                }
+                if (prods.length === 0) {
+                    grid.innerHTML = `<div class="col-span-full p-5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-500">Catalog <code>${escapeHtml(activeMetaCatalogId)}</code> is connected, but has 0 products yet. Add your first printing product above!</div>`;
+                    return;
+                }
+                grid.innerHTML = prods.map(p => `
+                    <div class="bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-col justify-between space-y-2 shadow-xs">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-extrabold text-sm text-slate-900 truncate">${escapeHtml(p.name)}</div>
+                                <div class="text-xs font-bold text-emerald-700">${escapeHtml(p.price || '')}</div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">${escapeHtml(p.availability || 'in stock')}</span>
+                        </div>
+                        <p class="text-xs text-slate-600 line-clamp-2">${escapeHtml(p.description || '')}</p>
+                        <div class="text-[10px] font-mono text-slate-400">SKU: ${escapeHtml(p.retailer_id || p.id)}</div>
+                    </div>
+                `).join('');
+            } catch (e) {
+                if (badge) badge.textContent = 'Error loading';
+            }
+        }
+
+        async function createMetaCatalog() {
+            const name = prompt('Enter Catalog Name for Meta Commerce Manager:', 'printingtask Print Catalog');
+            if (!name) return;
+            const res = await fetch('/api/dashboard/catalog/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name })
+            });
+            const data = await res.json();
+            if (data.success) {
+                alert(`✅ Meta Catalog Created!\nCatalog ID: ${data.catalog_id}`);
+                fetchMetaCatalog();
+            } else {
+                alert('Could not create catalog: ' + (data.error || 'Check Meta token commerce permissions'));
+            }
+        }
+
+        async function handleAddCatalogProduct(e) {
+            e.preventDefault();
+            if (!activeMetaCatalogId) {
+                alert('Please create or connect a Meta Catalog first (click Create Meta Catalog).');
+                return;
+            }
+            const btn = document.getElementById('cat-add-prod-btn');
+            if (btn) btn.disabled = true;
+            try {
+                const res = await fetch('/api/dashboard/catalog/product', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        catalog_id: activeMetaCatalogId,
+                        name: document.getElementById('cat-prod-name').value.trim(),
+                        price: document.getElementById('cat-prod-price').value,
+                        description: document.getElementById('cat-prod-desc').value.trim(),
+                        image_url: document.getElementById('cat-prod-img').value.trim()
+                    })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    alert('✅ Product added to Meta Catalog!');
+                    document.getElementById('cat-prod-name').value = '';
+                    document.getElementById('cat-prod-price').value = '';
+                    document.getElementById('cat-prod-desc').value = '';
+                    fetchMetaCatalog();
+                } else {
+                    alert('Failed to add product: ' + (data.error || 'Check catalog permissions'));
+                }
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function sendWhatsAppCatalogToPhone() {
+            const to = (document.getElementById('cat-send-phone')?.value || '').replace(/[^0-9]/g, '');
+            if (!to) { alert('Enter a customer phone number.'); return; }
+            const res = await fetch('/api/dashboard/catalog/send', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ to })
+            });
+            const data = await res.json();
+            if (data.success) {
+                alert('🛍️ WhatsApp Catalog sent to +' + to + '!');
+            } else {
+                alert('Catalog send failed: ' + (data.error || 'Ensure catalog is linked to WABA in Meta WhatsApp Manager'));
+            }
         }

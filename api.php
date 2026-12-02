@@ -1122,16 +1122,26 @@ if (strpos($uri, '/api/dashboard/broadcast') !== false) {
                 "api_response" => $res
             ];
         }
-    } elseif (!empty($numbers) && !empty($genericMsg)) {
+    } elseif (!empty($numbers) && (!empty($genericMsg) || !empty($templateName))) {
+        $recipNames = $body['recipient_names'] ?? [];
+        $hasVar = !empty($body['template_has_var']);
         foreach ($numbers as $rawPhone) {
             $phone = preg_replace('/[^0-9]/', '', $rawPhone);
-            if (strlen($phone) === 10) $phone = '91' . $phone;
+            if (strlen($phone) === 10) $phone = '91' + $phone;
             if (empty($phone)) continue;
+
+            $recipName = trim($recipNames[$phone] ?? ($recipNames[$rawPhone] ?? 'Customer'));
+            $itemParams = !empty($templateParams) ? $templateParams : ($hasVar ? [$recipName] : []);
+            $loggedMsg = !empty($templateName) ? ("📋 [Template: {$templateName}]" . ($genericMsg ? " - {$genericMsg}" : "")) : $genericMsg;
 
             $success = false;
             $res = '';
             if ($sendViaMeta && $metaToken && $phoneId) {
-                list($success, $res) = sendMetaWhatsAppMessage($phone, $genericMsg, $metaToken, $phoneId);
+                if (!empty($templateName)) {
+                    list($success, $res) = sendMetaWhatsAppTemplate($phone, $templateName, $templateLang, $itemParams, $metaToken, $phoneId);
+                } else {
+                    list($success, $res) = sendMetaWhatsAppMessage($phone, $genericMsg, $metaToken, $phoneId);
+                }
             } else {
                 $success = true;
                 $res = 'Simulated / local send';
@@ -1140,12 +1150,12 @@ if (strpos($uri, '/api/dashboard/broadcast') !== false) {
             if ($success) $sent++; else $failed++;
 
             if ($db) {
-                $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status) VALUES (?, 'Support Broadcast', ?, 'outbound', 'broadcast', ?)")
-                   ->execute([$phone, $genericMsg, $success ? 'sent' : 'failed']);
+                $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, 'Support Broadcast', ?, 'outbound', 'broadcast', ?, ?)")
+                   ->execute([$phone, $loggedMsg, $success ? 'sent' : 'failed', $res]);
 
                 if ($addAsLeads) {
-                    $db->prepare("INSERT INTO leads (phone_number, customer_name, source, status, last_messaged_at) VALUES (?, 'Lead', ?, 'Contacted', CURRENT_TIMESTAMP)")
-                       ->execute([$phone, $leadSource]);
+                    $db->prepare("INSERT INTO leads (phone_number, customer_name, source, status, last_messaged_at) VALUES (?, ?, ?, 'Contacted', CURRENT_TIMESTAMP)")
+                       ->execute([$phone, $recipName, $leadSource]);
                 }
             }
 
@@ -1589,6 +1599,161 @@ if (strpos($uri, '/api/dashboard/meta-templates') !== false) {
         "all_templates" => $allTpls,
         "all_count" => count($allTpls),
         "error" => $decoded['error']['message'] ?? $err
+    ]);
+    exit;
+}
+
+// Route 29: Meta WhatsApp Product Catalog Manager (/api/dashboard/catalog*)
+if (strpos($uri, '/api/dashboard/catalog/create') !== false && $method === 'POST') {
+    $body = getJsonInput();
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $bizId = $env['WHATSAPP_BUSINESS_ID'] ?? '441968921932721';
+    $catName = trim($body['name'] ?? 'printingtask Print Catalog');
+    if (empty($metaToken)) {
+        echo json_encode(["success" => false, "error" => "WHATSAPP_TOKEN not set"]);
+        exit;
+    }
+    list($code, $res, $err) = callMetaGraphApi(
+        "https://graph.facebook.com/v21.0/{$bizId}/owned_product_catalogs",
+        $metaToken,
+        'POST',
+        ["name" => $catName]
+    );
+    $decoded = json_decode($res, true);
+    $newCatId = $decoded['id'] ?? '';
+    if (!empty($newCatId)) {
+        $env['WHATSAPP_CATALOG_ID'] = $newCatId;
+        $content = "# WhatsApp CRM Environment Variables\n";
+        foreach ($env as $k => $v) $content .= "{$k}={$v}\n";
+        @file_put_contents($envPath, $content);
+    }
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "catalog_id" => $newCatId,
+        "response" => $decoded,
+        "error" => $decoded['error']['error_user_msg'] ?? ($decoded['error']['message'] ?? $err)
+    ]);
+    exit;
+}
+
+if (strpos($uri, '/api/dashboard/catalog/product') !== false && $method === 'POST') {
+    $body = getJsonInput();
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $catalogId = trim($body['catalog_id'] ?? ($env['WHATSAPP_CATALOG_ID'] ?? ''));
+    if (empty($metaToken) || empty($catalogId)) {
+        echo json_encode(["success" => false, "error" => "Missing WHATSAPP_TOKEN or Catalog ID"]);
+        exit;
+    }
+    $name = trim($body['name'] ?? '');
+    $priceInr = (float)($body['price'] ?? 0);
+    $pricePaise = (int)round($priceInr * 100);
+    $desc = trim($body['description'] ?? 'Custom printing service by printingtask');
+    $imageUrl = trim($body['image_url'] ?? 'https://windy-slateblue-lapwing-44.hostingersite.com/favicon.ico');
+    $retailerId = trim($body['retailer_id'] ?? ('pt_' . time()));
+
+    if (empty($name) || $pricePaise <= 0) {
+        echo json_encode(["success" => false, "error" => "Product name and price (> 0) are required"]);
+        exit;
+    }
+
+    $payload = [
+        "retailer_id" => $retailerId,
+        "name" => $name,
+        "description" => $desc,
+        "availability" => "in stock",
+        "condition" => "new",
+        "price" => $pricePaise,
+        "currency" => "INR",
+        "image_url" => $imageUrl,
+        "url" => "https://windy-slateblue-lapwing-44.hostingersite.com/"
+    ];
+
+    list($code, $res, $err) = callMetaGraphApi(
+        "https://graph.facebook.com/v21.0/{$catalogId}/products",
+        $metaToken,
+        'POST',
+        $payload
+    );
+    $decoded = json_decode($res, true);
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "product_id" => $decoded['id'] ?? null,
+        "response" => $decoded,
+        "error" => $decoded['error']['error_user_msg'] ?? ($decoded['error']['message'] ?? $err)
+    ]);
+    exit;
+}
+
+if (strpos($uri, '/api/dashboard/catalog/send') !== false && $method === 'POST') {
+    $body = getJsonInput();
+    $to = preg_replace('/[^0-9]/', '', $body['to'] ?? '');
+    $bodyText = trim($body['body_text'] ?? 'Check out our printingtask Catalog! Browse Visiting Cards, Flex Banners, Wedding Cards & more.');
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
+    if (empty($to) || empty($metaToken) || empty($phoneId)) {
+        echo json_encode(["success" => false, "error" => "Missing recipient or Meta credentials"]);
+        exit;
+    }
+    $payload = [
+        "messaging_product" => "whatsapp",
+        "recipient_type" => "individual",
+        "to" => $to,
+        "type" => "interactive",
+        "interactive" => [
+            "type" => "catalog_message",
+            "body" => ["text" => $bodyText],
+            "footer" => ["text" => "printingtask Print Studio"]
+        ]
+    ];
+    list($code, $res, $err) = callMetaGraphApi("https://graph.facebook.com/v21.0/{$phoneId}/messages", $metaToken, 'POST', $payload);
+    $decoded = json_decode($res, true);
+    if ($db && $code >= 200 && $code < 300) {
+        $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, 'Support Agent', '🛍️ [Sent WhatsApp Product Catalog]', 'outbound', 'meta_whatsapp', 'sent', ?)")
+           ->execute([$to, $res]);
+    }
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "response" => $decoded,
+        "error" => $decoded['error']['error_user_msg'] ?? ($decoded['error']['message'] ?? $err)
+    ]);
+    exit;
+}
+
+if (strpos($uri, '/api/dashboard/catalog') !== false && $method === 'GET') {
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $bizId = $env['WHATSAPP_BUSINESS_ID'] ?? '441968921932721';
+    $savedCatId = $env['WHATSAPP_CATALOG_ID'] ?? '';
+    if (empty($metaToken)) {
+        echo json_encode(["success" => false, "catalogs" => [], "products" => [], "error" => "WHATSAPP_TOKEN not set"]);
+        exit;
+    }
+    list($code, $res, $err) = callMetaGraphApi(
+        "https://graph.facebook.com/v21.0/{$bizId}/owned_product_catalogs?fields=id,name,product_count",
+        $metaToken,
+        'GET'
+    );
+    $decoded = json_decode($res, true);
+    $catalogs = $decoded['data'] ?? [];
+    $activeCatId = $savedCatId ?: ($catalogs[0]['id'] ?? '');
+    $products = [];
+    $prodErr = '';
+    if (!empty($activeCatId)) {
+        list($pCode, $pRes, $pErr) = callMetaGraphApi(
+            "https://graph.facebook.com/v21.0/{$activeCatId}/products?fields=id,retailer_id,name,price,currency,availability,image_url,description&limit=50",
+            $metaToken,
+            'GET'
+        );
+        $pDec = json_decode($pRes, true);
+        $products = $pDec['data'] ?? [];
+        $prodErr = $pDec['error']['message'] ?? $pErr;
+    }
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "business_id" => $bizId,
+        "active_catalog_id" => $activeCatId,
+        "catalogs" => $catalogs,
+        "products" => $products,
+        "error" => $decoded['error']['message'] ?? ($prodErr ?: $err)
     ]);
     exit;
 }

@@ -182,6 +182,9 @@
                     <button type="button" onclick="mobileNavGo('calls')" data-mnav="calls" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-phone-volume text-emerald-600 w-4 text-center"></i><span>Cloud Calling</span>
                     </button>
+                    <button type="button" onclick="mobileNavGo('catalog')" data-mnav="catalog" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                        <i class="fas fa-store text-amber-600 w-4 text-center"></i><span>Meta Catalog</span>
+                    </button>
                     <div class="border-t border-slate-100 my-1"></div>
                     
                     <button type="button" onclick="mobileNavSettings()" class="w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
@@ -222,6 +225,9 @@
             </button>
             <button onclick="switchTab('calls')" id="tab-btn-calls" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-phone-volume text-emerald-600"></i><span>Calls</span>
+            </button>
+            <button onclick="switchTab('catalog')" id="tab-btn-catalog" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+                <i class="fas fa-store text-amber-600"></i><span>Catalog</span>
             </button>
             <button onclick="openSettingsModal()" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-gear text-slate-500"></i><span>Settings</span>
@@ -1099,11 +1105,25 @@
                             </label>
                             <!-- Quick Template Selector -->
                             <div class="flex items-center space-x-1.5 w-full sm:w-auto">
-                                <span class="text-[11px] text-slate-400 font-semibold flex-shrink-0">Template:</span>
+                                <span class="text-[11px] text-slate-400 font-semibold flex-shrink-0">Local Text:</span>
                                 <select id="broadcast-template-select" onchange="insertBroadcastTemplate()" class="flex-1 sm:flex-none max-w-full min-w-0 text-xs bg-white border border-slate-300 rounded-lg px-2 py-1 font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500">
                                     <option value="">-- Choose Template --</option>
                                 </select>
                             </div>
+                        </div>
+
+                        <!-- Official Meta Approved Template Selector (Required for Cold/Promotional Bulk) -->
+                        <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <label class="text-[11px] font-extrabold text-emerald-900 flex items-center space-x-1.5">
+                                    <i class="fab fa-whatsapp text-emerald-600"></i>
+                                    <span>Official Meta Approved Template (Delivers to New/Cold Numbers)</span>
+                                </label>
+                                <button type="button" onclick="populateBroadcastMetaTemplates()" class="text-[10px] font-bold text-emerald-700 hover:underline">Refresh</button>
+                            </div>
+                            <select id="broadcast-meta-template-select" class="w-full text-xs bg-white border border-emerald-300 rounded-lg px-2.5 py-1.5 font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500">
+                                <option value="">-- None (Send free-text below — only delivers if 24h window open) --</option>
+                            </select>
                         </div>
 
                         <textarea id="broadcast-message-input" rows="5" placeholder="Type your broadcast message here...&#10;&#10;Tip: To keep it natural, avoid spamming links on every turn! Send website links only when users ask." class="w-full text-xs p-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white resize-y"></textarea>
@@ -1261,6 +1281,63 @@
                     </table>
                 </div>
             </div>
+        </div>
+
+        <!-- VIEW 9: META WHATSAPP PRODUCT CATALOG -->
+        <div id="view-catalog" class="hidden bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 md:p-6 shadow-sm flex flex-col space-y-5 flex-1 min-h-0 overflow-y-auto">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                    <h2 class="text-base sm:text-lg font-extrabold text-slate-900 flex items-center space-x-2">
+                        <i class="fas fa-store text-amber-600"></i>
+                        <span>Meta WhatsApp Product Catalog</span>
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Create your printing product catalog on Meta and send interactive product menus directly on WhatsApp.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="catalog-status-badge" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">Checking...</span>
+                    <button type="button" onclick="fetchMetaCatalog()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+                        <i class="fas fa-sync-alt mr-1"></i>Refresh
+                    </button>
+                    <button type="button" onclick="createMetaCatalog()" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition">
+                        <i class="fas fa-plus mr-1"></i>Create Meta Catalog
+                    </button>
+                </div>
+            </div>
+
+            <!-- Add Product to Meta Catalog Form -->
+            <form onsubmit="handleAddCatalogProduct(event)" class="p-4 rounded-2xl bg-amber-50/50 border border-amber-200 grid grid-cols-1 md:grid-cols-12 gap-3 items-end text-xs">
+                <div class="md:col-span-3">
+                    <label class="block font-bold text-slate-700 mb-1">Product Name *</label>
+                    <input type="text" id="cat-prod-name" placeholder="e.g. 1000 Visiting Cards (350 GSM)" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block font-bold text-slate-700 mb-1">Price (INR ₹) *</label>
+                    <input type="number" id="cat-prod-price" placeholder="450" min="1" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                </div>
+                <div class="md:col-span-3">
+                    <label class="block font-bold text-slate-700 mb-1">Description</label>
+                    <input type="text" id="cat-prod-desc" placeholder="Matte laminated both sides" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block font-bold text-slate-700 mb-1">Image URL</label>
+                    <input type="url" id="cat-prod-img" placeholder="https://..." class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                </div>
+                <div class="md:col-span-2">
+                    <button type="submit" id="cat-add-prod-btn" class="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm">
+                        <i class="fas fa-plus mr-1"></i>Add Product
+                    </button>
+                </div>
+            </form>
+
+            <!-- Send Catalog to Customer -->
+            <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 text-xs">
+                <span class="font-bold text-slate-700 flex-shrink-0"><i class="fab fa-whatsapp text-emerald-600 mr-1"></i>Send Catalog to Phone:</span>
+                <input type="text" id="cat-send-phone" placeholder="919826012345" class="flex-1 px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-mono">
+                <button type="button" onclick="sendWhatsAppCatalogToPhone()" class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">Send Catalog Message</button>
+            </div>
+
+            <!-- Products Grid -->
+            <div id="catalog-products-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
         </div>
     </main>
 
@@ -1896,7 +1973,7 @@
     </div>
 
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261202-tpl-params"></script>
+    <script src="/static/app.js?v=20261202-bulk-tpl-catalog"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT
