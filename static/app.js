@@ -913,6 +913,7 @@ function deleteChatFromMenu() {
         }
 
         function renderMessages(messages, shouldScroll = true, isTyping = false) {
+            messages = Array.isArray(messages) ? messages : [];
             const container = document.getElementById('messages-container');
             setupScrollListener();
             if (messages.length === 0 && !isTyping) {
@@ -1989,6 +1990,7 @@ function deleteChatFromMenu() {
             const name = (document.getElementById('add-cust-name')?.value || '').trim() || 'Customer';
             const businessName = (document.getElementById('add-cust-business')?.value || '').trim();
             const category = (document.getElementById('add-cust-category')?.value || '').trim() || 'Customer';
+            const firstMsg = (document.getElementById('add-cust-message')?.value || '').trim();
             const notes = (document.getElementById('add-cust-notes')?.value || '').trim();
             const btn = document.getElementById('add-cust-submit-btn');
 
@@ -2018,11 +2020,37 @@ function deleteChatFromMenu() {
                     })
                 });
 
+                // If user entered a first message, dispatch via the same Broadcast/Meta engine
+                if (firstMsg) {
+                    const sendRes = await fetch('/api/dashboard/broadcast', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            personalized_messages: [{
+                                phone: rawPhone,
+                                name: name,
+                                category: category,
+                                message: firstMsg
+                            }],
+                            send_via_meta: true,
+                            add_as_leads: false
+                        })
+                    });
+                    const sendData = await sendRes.json().catch(() => ({}));
+                    if (sendData.failed > 0 && sendData.results && sendData.results[0]) {
+                        const rawResp = String(sendData.results[0].api_response || '');
+                        if (rawResp.includes('131047')) {
+                            alert("⚠️ Customer saved! Note: Meta blocked free-text because this new number hasn't messaged you in the last 24h. Use 'Insert Template' to send an approved template first.");
+                        }
+                    }
+                }
+
                 closeAddCustomerModal();
                 document.getElementById('add-cust-phone').value = '';
                 document.getElementById('add-cust-name').value = '';
                 document.getElementById('add-cust-business').value = '';
                 document.getElementById('add-cust-category').value = '';
+                if (document.getElementById('add-cust-message')) document.getElementById('add-cust-message').value = '';
                 document.getElementById('add-cust-notes').value = '';
 
                 switchTab('chats');
