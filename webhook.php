@@ -409,6 +409,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
+                // Process Message Delivery / Failure Statuses (sent, delivered, read, failed)
+                foreach ($val['statuses'] ?? [] as $stObj) {
+                    $wamid = $stObj['id'] ?? '';
+                    $stVal = strtolower($stObj['status'] ?? '');
+                    if ($db && !empty($wamid) && !empty($stVal)) {
+                        $errTitle = $stObj['errors'][0]['title'] ?? '';
+                        $errCode = $stObj['errors'][0]['code'] ?? '';
+                        $finalSt = ($stVal === 'failed' && $errCode) ? "failed ({$errCode})" : $stVal;
+                        $uStmt = $db->prepare("UPDATE messages SET status = ?, raw_payload = ? WHERE raw_payload LIKE ?");
+                        $uStmt->execute([$finalSt, json_encode($stObj), '%' . $wamid . '%']);
+                    }
+                }
+
                 // Process Incoming Messages
                 foreach ($val['messages'] ?? [] as $msg) {
                     $senderId = $msg['from'] ?? '';

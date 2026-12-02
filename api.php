@@ -1127,7 +1127,7 @@ if (strpos($uri, '/api/dashboard/broadcast') !== false) {
         $hasVar = !empty($body['template_has_var']);
         foreach ($numbers as $rawPhone) {
             $phone = preg_replace('/[^0-9]/', '', $rawPhone);
-            if (strlen($phone) === 10) $phone = '91' + $phone;
+            if (strlen($phone) === 10) $phone = '91' . $phone;
             if (empty($phone)) continue;
 
             $recipName = trim($recipNames[$phone] ?? ($recipNames[$rawPhone] ?? 'Customer'));
