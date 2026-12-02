@@ -2060,6 +2060,8 @@ function deleteChatFromMenu() {
                 }
                 if (s.groq_api_key_set) document.getElementById('set-groq-key').placeholder = `Configured: ${s.groq_api_key_masked}`;
                 document.getElementById('set-groq-model').value = s.groq_model || 'llama-3.3-70b-versatile';
+                const sarvamEl = document.getElementById('set-sarvam-key');
+                if (sarvamEl && s.sarvam_api_key_set) sarvamEl.placeholder = `Configured: ${s.sarvam_api_key_masked}`;
                 if (s.whatsapp_token_set) document.getElementById('set-meta-token').placeholder = `Configured: ${s.whatsapp_token_masked}`;
                 document.getElementById('set-meta-phone-id').value = s.whatsapp_phone_number_id || '';
                 document.getElementById('set-meta-verify-token').value = s.whatsapp_verify_token || '';
@@ -2100,6 +2102,7 @@ function deleteChatFromMenu() {
 
             const groqKey = document.getElementById('set-groq-key').value.trim();
             const groqModel = document.getElementById('set-groq-model').value;
+            const sarvamKey = (document.getElementById('set-sarvam-key')?.value || '').trim();
             const metaToken = document.getElementById('set-meta-token').value.trim();
             const phoneId = document.getElementById('set-meta-phone-id').value.trim();
             const verifyToken = document.getElementById('set-meta-verify-token').value.trim();
@@ -2119,6 +2122,7 @@ function deleteChatFromMenu() {
                 deepseek_model: deepseekModel,
                 groq_api_key: groqKey,
                 groq_model: groqModel,
+                sarvam_api_key: sarvamKey,
                 whatsapp_token: metaToken,
                 whatsapp_phone_number_id: phoneId,
                 whatsapp_verify_token: verifyToken

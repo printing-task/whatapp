@@ -205,8 +205,8 @@ function sendMetaWhatsAppMessage($recipient, $text, $token, $phoneId) {
     return [$httpCode === 200, $response];
 }
 
-// 4B. Download WhatsApp Voice Note & Transcribe via Groq Whisper (Hindi / Hinglish / English)
-function downloadAndTranscribeWhatsAppAudio($audioId, $mimeType, $metaToken, $groqKey) {
+// 4B. Download WhatsApp Voice Note & Transcribe via Sarvam AI (Priority) or Groq Whisper
+function downloadAndTranscribeWhatsAppAudio($audioId, $mimeType, $metaToken, $groqKey, $sarvamKey = '') {
     if (empty($audioId) || empty($metaToken)) return [null, null, ''];
 
     // 1. Get temporary media download URL from Meta Graph API
@@ -247,9 +247,34 @@ function downloadAndTranscribeWhatsAppAudio($audioId, $mimeType, $metaToken, $gr
     @file_put_contents($localFile, $audioBytes);
     $publicUrl = '/uploads/' . $safeName;
 
-    // 3. Transcribe with Groq Whisper (supports Hindi, Hinglish, English automatically)
     $transcript = '';
-    if (!empty($groqKey) && strpos($groqKey, 'gsk_your') === false && file_exists($localFile)) {
+
+    // 3A. Priority 1: Sarvam AI Speech-to-Text (Best for Hindi / Hinglish / Indian Voices)
+    if (!empty($sarvamKey) && strpos($sarvamKey, 'your_sarvam') === false && file_exists($localFile)) {
+        $chS = curl_init("https://api.sarvam.ai/speech-to-text");
+        $cfileS = new CURLFile($localFile, $mimeType ?: 'audio/ogg', $safeName);
+        curl_setopt($chS, CURLOPT_HTTPHEADER, ["api-subscription-key: {$sarvamKey}"]);
+        curl_setopt($chS, CURLOPT_POST, 1);
+        curl_setopt($chS, CURLOPT_POSTFIELDS, [
+            "file" => $cfileS,
+            "model" => "saaras:v3",
+            "mode" => "transcribe",
+            "language_code" => "unknown"
+        ]);
+        curl_setopt($chS, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($chS, CURLOPT_TIMEOUT, 20);
+        $sRes = curl_exec($chS);
+        $sCode = curl_getinfo($chS, CURLINFO_HTTP_CODE);
+        curl_close($chS);
+
+        if ($sCode === 200) {
+            $sData = json_decode($sRes, true);
+            $transcript = trim($sData['transcript'] ?? ($sData['text'] ?? ''));
+        }
+    }
+
+    // 3B. Priority 2 Fallback: Groq Whisper (if Sarvam not set or failed)
+    if (empty($transcript) && !empty($groqKey) && strpos($groqKey, 'gsk_your') === false && file_exists($localFile)) {
         $ch3 = curl_init("https://api.groq.com/openai/v1/audio/transcriptions");
         $cfile = new CURLFile($localFile, $mimeType ?: 'audio/ogg', $safeName);
         curl_setopt($ch3, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$groqKey}"]);
@@ -312,6 +337,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
     $groqKey = $env['GROQ_API_KEY'] ?? '';
     $groqModel = $env['GROQ_MODEL'] ?? 'llama-3.3-70b-versatile';
+    $sarvamKey = $env['SARVAM_API_KEY'] ?? '';
 
     if (isset($data['entry'])) {
         foreach ($data['entry'] as $entry) {
@@ -411,7 +437,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $audioObj = $msg[$msgType] ?? [];
                         $audioId = $audioObj['id'] ?? '';
                         $audioMime = $audioObj['mime_type'] ?? 'audio/ogg';
-                        list($mediaUrl, $mediaFilename, $transcript) = downloadAndTranscribeWhatsAppAudio($audioId, $audioMime, $metaToken, $groqKey);
+                        list($mediaUrl, $mediaFilename, $transcript) = downloadAndTranscribeWhatsAppAudio($audioId, $audioMime, $metaToken, $groqKey, $sarvamKey);
                         if (!empty($transcript)) {
                             $userText = "🎤 [Voice Note]: " . $transcript;
                             $aiInputText = $transcript;

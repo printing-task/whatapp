@@ -228,7 +228,11 @@ async def handle_meta_webhook(request: Request):
                                 media_url, media_filename, _ = download_meta_media(media_id, ext)
                                 if media_filename:
                                     local_audio_path = os.path.join(UPLOADS_DIR, media_filename)
-                                    transcript = transcribe_audio_with_groq(local_audio_path, get_env_var("GROQ_API_KEY"))
+                                    transcript = transcribe_audio_with_groq(
+                                        local_audio_path,
+                                        get_env_var("GROQ_API_KEY"),
+                                        get_env_var("SARVAM_API_KEY")
+                                    )
                                     if transcript:
                                         user_text = f"🎤 [Voice Note]: {transcript}"
                                         ai_input_text = transcript
@@ -1080,6 +1084,8 @@ async def test_ai_endpoint(request: Request):
 async def get_settings():
     groq_key = get_env_var("GROQ_API_KEY")
     masked_key = (groq_key[:4] + "..." + groq_key[-4:]) if len(groq_key) > 8 else ("Configured" if groq_key else "")
+    sarvam_key = get_env_var("SARVAM_API_KEY")
+    masked_sarvam = (sarvam_key[:5] + "..." + sarvam_key[-4:]) if len(sarvam_key) > 8 else ("Configured" if sarvam_key else "")
     meta_token = get_env_var("WHATSAPP_TOKEN")
     masked_token = (meta_token[:4] + "..." + meta_token[-4:]) if len(meta_token) > 8 else ("Configured" if meta_token else "")
 
@@ -1087,6 +1093,8 @@ async def get_settings():
         "groq_api_key_set": bool(groq_key and not groq_key.startswith("gsk_your")),
         "groq_api_key_masked": masked_key,
         "groq_model": get_env_var("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        "sarvam_api_key_set": bool(sarvam_key),
+        "sarvam_api_key_masked": masked_sarvam,
         "whatsapp_token_set": bool(meta_token and not meta_token.startswith("your_meta")),
         "whatsapp_token_masked": masked_token,
         "whatsapp_phone_number_id": get_env_var("WHATSAPP_PHONE_NUMBER_ID"),
@@ -1097,6 +1105,7 @@ async def get_settings():
 async def save_settings(request: Request):
     data = await request.json()
     groq_key = data.get("groq_api_key", "").strip()
+    sarvam_key = data.get("sarvam_api_key", "").strip()
     groq_model = data.get("groq_model", "llama-3.3-70b-versatile").strip()
     whatsapp_token = data.get("whatsapp_token", "").strip()
     whatsapp_phone_id = data.get("whatsapp_phone_number_id", "").strip()
@@ -1105,6 +1114,11 @@ async def save_settings(request: Request):
     if groq_key and not groq_key.startswith("..."):
         os.environ["GROQ_API_KEY"] = groq_key
         try: set_key(ENV_PATH, "GROQ_API_KEY", groq_key)
+        except Exception: pass
+
+    if sarvam_key and not sarvam_key.startswith("..."):
+        os.environ["SARVAM_API_KEY"] = sarvam_key
+        try: set_key(ENV_PATH, "SARVAM_API_KEY", sarvam_key)
         except Exception: pass
     
     if groq_model:

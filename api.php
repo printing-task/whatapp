@@ -916,12 +916,14 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
     if ($method === 'POST') {
         $body = getJsonInput();
         $newGroq = trim($body['groq_api_key'] ?? '');
+        $newSarvam = trim($body['sarvam_api_key'] ?? '');
         $newModel = trim($body['groq_model'] ?? 'llama-3.3-70b-versatile');
         $newMetaToken = trim($body['whatsapp_token'] ?? '');
         $newPhoneId = trim($body['whatsapp_phone_number_id'] ?? '');
         $newVerifyToken = trim($body['whatsapp_verify_token'] ?? '');
 
         if ($newGroq) $env['GROQ_API_KEY'] = $newGroq;
+        if ($newSarvam) $env['SARVAM_API_KEY'] = $newSarvam;
         if ($newModel) $env['GROQ_MODEL'] = $newModel;
         if ($newMetaToken) $env['WHATSAPP_TOKEN'] = $newMetaToken;
         if ($newPhoneId) $env['WHATSAPP_PHONE_NUMBER_ID'] = $newPhoneId;
@@ -936,9 +938,13 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
         exit;
     }
 
+    $sarvamKey = $env['SARVAM_API_KEY'] ?? '';
+    $maskedSarvam = strlen($sarvamKey) > 8 ? (substr($sarvamKey, 0, 5) . '...' . substr($sarvamKey, -4)) : ($sarvamKey ? 'Configured' : '');
     echo json_encode([
         "groq_configured" => !empty($env['GROQ_API_KEY']),
         "groq_model" => $env['GROQ_MODEL'] ?? 'llama-3.3-70b-versatile',
+        "sarvam_api_key_set" => !empty($sarvamKey),
+        "sarvam_api_key_masked" => $maskedSarvam,
         "meta_configured" => !empty($env['WHATSAPP_TOKEN']) && !empty($env['WHATSAPP_PHONE_NUMBER_ID'])
     ]);
     exit;

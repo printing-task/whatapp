@@ -1695,6 +1695,11 @@
                         <option value="mixtral-8x7b-32768">mixtral-8x7b-32768</option>
                     </select>
                 </div>
+                <div class="p-3.5 sm:p-4 bg-emerald-50/60 rounded-2xl border border-emerald-200 space-y-2">
+                    <label class="block text-slate-800 font-bold">Sarvam AI API Key (Indian Voice / Hindi &amp; Hinglish STT)</label>
+                    <input type="password" id="set-sarvam-key" placeholder="sk_... (Enter your Sarvam AI Key)" class="w-full bg-white text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 font-mono"/>
+                    <p class="text-[11px] text-slate-500">Transcribes incoming WhatsApp voice notes in Hindi/Hinglish so both human agents &amp; AI can read and reply.</p>
+                </div>
                 <div class="p-3.5 sm:p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <h4 class="text-slate-800 font-bold">Meta WhatsApp Cloud API</h4>
@@ -1835,7 +1840,7 @@
     </div>
 
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261202-audio-addcust"></script>
+    <script src="/static/app.js?v=20261202-sarvam-voice"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT

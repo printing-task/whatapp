@@ -191,8 +191,35 @@ def run_smart_customer_support_fallback(user_prompt: str) -> str:
         f"Our support desk is on standby. How else may I assist you with your booking or project today?"
     )
 
-def transcribe_audio_with_groq(file_path: str, groq_api_key: str = "") -> str:
-    """Transcribe a WhatsApp voice note (Hindi, Hinglish, English) using Groq Whisper."""
+def transcribe_audio_with_sarvam(file_path: str, sarvam_api_key: str = "") -> str:
+    """Transcribe an Indian voice note (Hindi, Hinglish, English) using Sarvam AI Speech-to-Text."""
+    if not file_path or not os.path.exists(file_path):
+        return ""
+    if not sarvam_api_key or not sarvam_api_key.strip():
+        return ""
+    try:
+        import httpx
+        with open(file_path, "rb") as audio_file:
+            files = {"file": (os.path.basename(file_path), audio_file, "audio/ogg")}
+            data = {"model": "saaras:v3", "mode": "transcribe", "language_code": "unknown"}
+            headers = {"api-subscription-key": sarvam_api_key.strip()}
+            with httpx.Client(timeout=20.0) as client:
+                res = client.post("https://api.sarvam.ai/speech-to-text", headers=headers, files=files, data=data)
+                if res.status_code == 200:
+                    payload = res.json()
+                    return (payload.get("transcript") or payload.get("text") or "").strip()
+                logger.warning(f"Sarvam STT returned {res.status_code}: {res.text[:200]}")
+    except Exception as e:
+        logger.error(f"Sarvam STT Error: {e}")
+    return ""
+
+
+def transcribe_audio_with_groq(file_path: str, groq_api_key: str = "", sarvam_api_key: str = "") -> str:
+    """Transcribe a WhatsApp voice note: tries Sarvam AI first, then falls back to Groq Whisper."""
+    if sarvam_api_key:
+        text = transcribe_audio_with_sarvam(file_path, sarvam_api_key)
+        if text:
+            return text
     if not file_path or not os.path.exists(file_path):
         return ""
     if not groq_api_key or not groq_api_key.strip() or groq_api_key.startswith("gsk_your"):
