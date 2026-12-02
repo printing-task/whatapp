@@ -553,7 +553,7 @@ function deleteChatFromMenu() {
             });
 
             if (tab === 'analytics') refreshGraphAndSecurityPanels();
-            if (tab === 'templates') fetchTemplates();
+            if (tab === 'templates') { fetchTemplates(); fetchMetaTemplates(); }
             if (tab === 'bookings') fetchBookings();
             if (tab === 'webhooks') fetchWebhooks();
             if (tab === 'calls') { fetchCallLogs(); checkCallingApiStatus(); }
@@ -1333,6 +1333,60 @@ function deleteChatFromMenu() {
             }
         }
 
+        async function fetchMetaTemplates() {
+            const grid = document.getElementById('meta-templates-grid');
+            const badge = document.getElementById('meta-templates-count-badge');
+            if (!grid) return;
+            try {
+                const res = await fetch('/api/dashboard/meta-templates');
+                const data = await res.json();
+                const tpls = data.all_templates || data.templates || [];
+                if (badge) {
+                    const appCount = tpls.filter(t => String(t.status || '').toUpperCase() === 'APPROVED').length;
+                    badge.textContent = `${appCount} Approved / ${tpls.length} Total`;
+                }
+                if (tpls.length === 0) {
+                    grid.innerHTML = `<div class="col-span-full text-xs text-slate-500 p-3 bg-white rounded-xl border border-emerald-100">${escapeHtml(data.error || 'No Meta templates found yet. Click Create Template to submit one to Meta!')}</div>`;
+                    return;
+                }
+                const stColors = {
+                    APPROVED: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                    PENDING: 'bg-amber-100 text-amber-800 border-amber-200',
+                    REJECTED: 'bg-red-100 text-red-700 border-red-200'
+                };
+                grid.innerHTML = tpls.map(t => {
+                    const st = String(t.status || 'UNKNOWN').toUpperCase();
+                    const cls = stColors[st] || 'bg-slate-100 text-slate-700 border-slate-200';
+                    const bodyTxt = t.body_text || '(Template body)';
+                    return `
+                        <div class="bg-white border border-emerald-200/80 rounded-xl p-3 flex flex-col justify-between space-y-2 shadow-xs">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="font-extrabold text-xs text-slate-900 truncate">${escapeHtml(t.name)}</div>
+                                    <div class="text-[10px] text-slate-500 font-semibold">${escapeHtml(t.language || 'en_US')} • ${escapeHtml(t.category || '')}</div>
+                                </div>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${cls} flex-shrink-0">${escapeHtml(st)}</span>
+                            </div>
+                            <p class="text-[11px] text-slate-600 line-clamp-3 whitespace-pre-wrap">${escapeHtml(bodyTxt)}</p>
+                            <div class="flex items-center justify-end pt-1 border-t border-slate-100">
+                                <button type="button" onclick="deleteMetaTemplate('${escapeHtml(t.name)}')" class="text-[11px] font-bold text-red-500 hover:text-red-700">Delete</button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            } catch (e) {
+                if (badge) badge.textContent = 'Error';
+            }
+        }
+
+        async function deleteMetaTemplate(name) {
+            if (!confirm(`Delete Meta template "${name}" from WhatsApp Manager?`)) return;
+            const res = await fetch(`/api/dashboard/meta-templates?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (!data.success) alert('Delete error: ' + (data.error || 'Failed'));
+            fetchMetaTemplates();
+        }
+
         function openCreateTemplateModal() { document.getElementById('template-create-modal').classList.remove('hidden'); }
         function closeCreateTemplateModal() { document.getElementById('template-create-modal').classList.add('hidden'); }
 
@@ -1341,6 +1395,9 @@ function deleteChatFromMenu() {
             const title = document.getElementById('tpl-title').value.trim();
             const category = document.getElementById('tpl-category').value;
             const content = document.getElementById('tpl-content').value.trim();
+            const submitMeta = document.getElementById('tpl-submit-meta')?.checked;
+            const metaCat = document.getElementById('tpl-meta-category')?.value || 'UTILITY';
+            const metaLang = document.getElementById('tpl-meta-language')?.value || 'en_US';
 
             await fetch('/api/dashboard/templates', {
                 method: 'POST',
@@ -1348,8 +1405,30 @@ function deleteChatFromMenu() {
                 body: JSON.stringify({ title, category, content })
             });
 
+            if (submitMeta) {
+                const mRes = await fetch('/api/dashboard/meta-templates', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: title,
+                        category: metaCat,
+                        language: metaLang,
+                        body_text: content
+                    })
+                });
+                const mData = await mRes.json();
+                if (mData.success) {
+                    alert(`✅ Submitted to Meta WhatsApp!\nTemplate: ${mData.name}\nStatus: ${mData.status || 'PENDING'}\n\nOnce Meta marks it APPROVED (usually 1–5 mins), you can send it to new customers.`);
+                } else {
+                    alert(`⚠️ Saved locally, but Meta rejected the template:\n${mData.error || 'Check template text/name rules'}`);
+                }
+            }
+
             closeCreateTemplateModal();
+            document.getElementById('tpl-title').value = '';
+            document.getElementById('tpl-content').value = '';
             fetchTemplates();
+            fetchMetaTemplates();
         }
 
         async function deleteTemplate(id) {

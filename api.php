@@ -1467,7 +1467,7 @@ if (strpos($uri, '/api/dashboard/calls') !== false && $method === 'GET') {
     exit;
 }
 
-// Route 28: Fetch Approved Meta WhatsApp Templates (/api/dashboard/meta-templates)
+// Route 28: Official Meta WhatsApp Templates (GET list with status, POST create on Meta, DELETE) (/api/dashboard/meta-templates)
 if (strpos($uri, '/api/dashboard/meta-templates') !== false) {
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
     $wabaId = $env['WHATSAPP_WABA_ID'] ?? '1554115966471758';
@@ -1475,13 +1475,110 @@ if (strpos($uri, '/api/dashboard/meta-templates') !== false) {
         echo json_encode(["success" => false, "templates" => [], "error" => "WHATSAPP_TOKEN not set"]);
         exit;
     }
+
+    if ($method === 'POST') {
+        $body = getJsonInput();
+        $rawName = strtolower(trim($body['name'] ?? ($body['title'] ?? '')));
+        $tplName = preg_replace('/[^a-z0-9_]+/', '_', $rawName);
+        $tplName = trim($tplName, '_');
+        if (empty($tplName)) $tplName = 'custom_template_' . time();
+
+        $category = strtoupper(trim($body['category'] ?? 'UTILITY'));
+        if (!in_array($category, ['MARKETING', 'UTILITY', 'AUTHENTICATION'])) {
+            $category = 'UTILITY';
+        }
+        $language = trim($body['language'] ?? 'en_US');
+        $bodyText = trim($body['body_text'] ?? ($body['content'] ?? ''));
+
+        if (empty($bodyText)) {
+            echo json_encode(["success" => false, "error" => "Template message text is required"]);
+            exit;
+        }
+
+        // Convert {{name}} / {{phone}} style placeholders into {{1}}, {{2}} for Meta
+        $varIdx = 0;
+        $examples = [];
+        $metaBodyText = preg_replace_callback('/\{\{([^}]+)\}\}/', function($m) use (&$varIdx, &$examples) {
+            $varIdx++;
+            $key = strtolower(trim($m[1]));
+            if (is_numeric($key)) {
+                $examples[] = "Sample";
+                return "{{" . $key . "}}";
+            }
+            $examples[] = ($key === 'phone') ? '919826012345' : (($key === 'service') ? 'Flex Banner' : 'Customer');
+            return "{{" . $varIdx . "}}";
+        }, $bodyText);
+
+        $bodyComponent = [
+            "type" => "BODY",
+            "text" => $metaBodyText
+        ];
+        if (!empty($examples)) {
+            $bodyComponent["example"] = ["body_text" => [$examples]];
+        }
+
+        $payload = [
+            "name" => $tplName,
+            "language" => $language,
+            "category" => $category,
+            "components" => [$bodyComponent]
+        ];
+
+        list($code, $res, $err) = callMetaGraphApi(
+            "https://graph.facebook.com/v21.0/{$wabaId}/message_templates",
+            $metaToken,
+            'POST',
+            $payload
+        );
+        $decoded = json_decode($res, true);
+        echo json_encode([
+            "success" => ($code >= 200 && $code < 300),
+            "http_code" => $code,
+            "name" => $tplName,
+            "status" => $decoded['status'] ?? ($code >= 200 && $code < 300 ? 'PENDING' : 'FAILED'),
+            "id" => $decoded['id'] ?? null,
+            "response" => $decoded,
+            "error" => $decoded['error']['error_user_msg'] ?? ($decoded['error']['message'] ?? $err)
+        ]);
+        exit;
+    }
+
+    if ($method === 'DELETE') {
+        $tplName = trim($_GET['name'] ?? '');
+        if (empty($tplName)) {
+            echo json_encode(["success" => false, "error" => "Template name required"]);
+            exit;
+        }
+        $ch = curl_init("https://graph.facebook.com/v21.0/{$wabaId}/message_templates?name=" . urlencode($tplName));
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$metaToken}"]);
+        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "DELETE");
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        $res = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $decoded = json_decode($res, true);
+        echo json_encode(["success" => ($code >= 200 && $code < 300), "response" => $decoded, "error" => $decoded['error']['message'] ?? '']);
+        exit;
+    }
+
+    // GET: Return all Meta templates (including APPROVED, PENDING, REJECTED) + approved-only list
     list($code, $res, $err) = callMetaGraphApi(
-        "https://graph.facebook.com/v21.0/{$wabaId}/message_templates?fields=name,status,language,category,components&limit=50",
+        "https://graph.facebook.com/v21.0/{$wabaId}/message_templates?fields=id,name,status,language,category,components&limit=50",
         $metaToken,
         'GET'
     );
     $decoded = json_decode($res, true);
     $allTpls = $decoded['data'] ?? [];
+    foreach ($allTpls as &$t) {
+        $bText = '';
+        foreach ($t['components'] ?? [] as $comp) {
+            if (strtoupper($comp['type'] ?? '') === 'BODY') {
+                $bText = $comp['text'] ?? '';
+                break;
+            }
+        }
+        $t['body_text'] = $bText;
+    }
     $approved = array_values(array_filter($allTpls, function($t) {
         return strtoupper($t['status'] ?? '') === 'APPROVED';
     }));
@@ -1489,6 +1586,7 @@ if (strpos($uri, '/api/dashboard/meta-templates') !== false) {
         "success" => ($code >= 200 && $code < 300),
         "waba_id" => $wabaId,
         "templates" => $approved,
+        "all_templates" => $allTpls,
         "all_count" => count($allTpls),
         "error" => $decoded['error']['message'] ?? $err
     ]);
