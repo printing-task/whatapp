@@ -185,8 +185,8 @@ def check_openrouter_guard(
     headers = {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://www.growhaz.in",
-        "X-Title": "Growhaz Prompt Injection Shield",
+        "HTTP-Referer": "https://windy-slateblue-lapwing-44.hostingersite.com",
+        "X-Title": "printingtask Prompt Injection Shield",
     }
 
     def _call_model(target_model: str) -> Optional[Dict[str, Any]]:

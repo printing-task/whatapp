@@ -603,7 +603,7 @@ function deleteChatFromMenu() {
                     if (contactsEl) contactsEl.innerText = stats.total_contacts || 0;
                     if (bookingsEl) bookingsEl.innerText = stats.total_bookings || 0;
                     if (navBookingsEl) navBookingsEl.innerText = stats.total_bookings || 0;
-                    if (engineEl) engineEl.innerText = stats.deepseek_configured ? stats.deepseek_model : (stats.groq_configured ? stats.groq_model : 'Growhaz AI');
+                    if (engineEl) engineEl.innerText = stats.deepseek_configured ? stats.deepseek_model : (stats.groq_configured ? stats.groq_model : 'printingtask AI');
 
                     // Update traffic balance ratio bar
                     if (totalMsg > 0) {
@@ -2550,7 +2550,7 @@ function deleteChatFromMenu() {
             // Pre-fill a high-converting promo message
             const msgInput = document.getElementById('broadcast-message-input');
             if (msgInput && !msgInput.value.trim()) {
-                msgInput.value = "Hi there! 👋 Special update from Growhaz: As a valued customer, you get an exclusive 20% discount on our Alpha G5 Advanced Website Security Vulnerability Scan. Reply to this message to claim your audit slot today! 🛡️";
+                msgInput.value = "Namaste! 🙏 Special printing offer from printingtask: Get HD Flex Banners, 350 GSM Matte Visiting Cards & Custom Wedding Cards at best wholesale rates in Betul. Reply here with your requirement for an instant quote! 🖨️";
             }
         }
 
@@ -2589,10 +2589,10 @@ function deleteChatFromMenu() {
         let campaignRawTable = null;
 
         const CAMPAIGN_PRESET_GOALS = {
-            security: "Offer an exclusive 20% discount on Growhaz Alpha G5 Advanced Website Security Vulnerability Scan and modern custom app development to protect their online business.",
-            booking: "Introduce the Growhaz 24/7 automated WhatsApp customer booking assistant and auto-reply bot that captures leads and schedules bookings without manual typing.",
-            bakery: "Offer an automated WhatsApp menu catalog and festive cake ordering assistant so customers can place orders and inquiries 24/7 directly on WhatsApp.",
-            salon: "Introduce a 24/7 WhatsApp appointment scheduling assistant so clients can view available time slots and book haircuts or salon packages instantly.",
+            security: "Offer high-quality HD Flex Banners, Star Flex, Vinyl Stickers, and Glow Sign Boards with fast same-day printing and custom design by printingtask.",
+            booking: "Offer 350 GSM Matte/Glossy Visiting Cards, Letterheads, Bill Books, and Rubber Stamps for local shops, doctors, and offices in Betul.",
+            bakery: "Introduce printingtask designer Wedding Cards (Shadi Cards), invitation boxes, and festive printing packages with custom paper samples.",
+            salon: "Offer bulk Pamphlets, Flyers, Brochures, and Menu Cards at wholesale printing rates for local businesses and coaching institutes.",
             custom: ""
         };
 
@@ -3594,7 +3594,7 @@ function deleteChatFromMenu() {
             const CHUNK_SIZE = 5;
             let totalUpdated = 0;
             let failedChunks = 0;
-            let lastEngine = 'Growhaz AI Engine';
+            let lastEngine = 'printingtask AI Engine';
 
             try {
                 for (let i = 0; i < targetLeads.length; i += CHUNK_SIZE) {
@@ -4076,10 +4076,10 @@ function deleteChatFromMenu() {
         // ==================== ONE-CLICK PROMOTIONAL SENDER ====================
 
         const promoPresets = {
-            security: "Hi there! 👋 Exclusive offer from Growhaz: Protect your website with a 20% discount on our Alpha G5 Advanced Security Vulnerability Scan. Reply here to claim your discounted audit slot today! 🛡️",
-            appify: "Hi! 🚀 Ready to launch your own mobile app? With Growhaz Appify, we turn your website into native Android & iOS mobile apps with push notifications and offline mode. Reply here to get a free mobile app preview!",
-            webdev: "Hi there! 💻 Is your website running fast and fully secure? Growhaz is offering a free Lighthouse SEO & security speed audit for your site. Reply with your website URL to get your free report!",
-            blockchain: "Hi! 🔗 Eliminate document forgery with Growhaz Blockchain Document Verification. We provide cryptographic tamper-proof issuance for certificates and contracts. Reply to book a quick demo!"
+            security: "Namaste! 🙏 Special offer from printingtask: Get HD Flex Banners, Star Flex & Shop Glow Sign Boards printed at best local rates with fast delivery. Reply with your size (in feet) to get an instant quote! 🪧",
+            appify: "Namaste! 💳 Need Visiting Cards? Get 1000 premium 350 GSM Matte or Glossy Visiting Cards from printingtask at special rates. Reply here to see design samples! 🖨️",
+            webdev: "Namaste! 💌 Planning a wedding or event? Explore printingtask's latest Designer Wedding / Shadi Cards and invitation collection. Reply here to book a sample viewing or get rates!",
+            blockchain: "Namaste! 📄 Need Pamphlets, Flyers, Bill Books or Rubber Stamps for your business? printingtask offers bulk wholesale printing with fast turnaround. Reply with your quantity for a quote!"
         };
 
         function openPromoModalForCurrent() {
