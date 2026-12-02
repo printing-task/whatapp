@@ -967,6 +967,7 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
         $newModel = trim($body['groq_model'] ?? 'llama-3.3-70b-versatile');
         $newMetaToken = trim($body['whatsapp_token'] ?? '');
         $newPhoneId = trim($body['whatsapp_phone_number_id'] ?? '');
+        $newWabaId = trim($body['whatsapp_waba_id'] ?? '');
         $newVerifyToken = trim($body['whatsapp_verify_token'] ?? '');
 
         if ($newGroq) $env['GROQ_API_KEY'] = $newGroq;
@@ -974,6 +975,7 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
         if ($newModel) $env['GROQ_MODEL'] = $newModel;
         if ($newMetaToken) $env['WHATSAPP_TOKEN'] = $newMetaToken;
         if ($newPhoneId) $env['WHATSAPP_PHONE_NUMBER_ID'] = $newPhoneId;
+        if ($newWabaId) $env['WHATSAPP_WABA_ID'] = $newWabaId;
         if ($newVerifyToken) $env['WHATSAPP_VERIFY_TOKEN'] = $newVerifyToken;
 
         $content = "# WhatsApp CRM Environment Variables\n";
@@ -1480,7 +1482,7 @@ if (strpos($uri, '/api/dashboard/calls') !== false && $method === 'GET') {
 // Route 28: Official Meta WhatsApp Templates (GET list with status, POST create on Meta, DELETE) (/api/dashboard/meta-templates)
 if (strpos($uri, '/api/dashboard/meta-templates') !== false) {
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
-    $wabaId = $env['WHATSAPP_WABA_ID'] ?? '1554115966471758';
+    $wabaId = $env['WHATSAPP_WABA_ID'] ?? '1795240688023146';
     if (empty($metaToken)) {
         echo json_encode(["success" => false, "templates" => [], "error" => "WHATSAPP_TOKEN not set"]);
         exit;
