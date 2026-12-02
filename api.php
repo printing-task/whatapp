@@ -259,6 +259,53 @@ function sendMetaWhatsAppMessage($recipient, $text, $token, $phoneId) {
     return [($httpCode === 200), $response];
 }
 
+// 4B. Send Official Meta Approved Template Message (Required for Upfront / Outside 24h Window)
+function sendMetaWhatsAppTemplate($recipient, $templateName, $languageCode, $bodyParams, $token, $phoneId) {
+    if (empty($token) || empty($phoneId) || empty($templateName)) {
+        return [false, "Missing Token, Phone ID, or Template Name"];
+    }
+
+    $cleanTo = preg_replace('/[^0-9]/', '', $recipient);
+    $url = "https://graph.facebook.com/v21.0/{$phoneId}/messages";
+    $templateObj = [
+        "name" => $templateName,
+        "language" => ["code" => $languageCode ?: "en_US"]
+    ];
+    if (!empty($bodyParams) && is_array($bodyParams)) {
+        $params = [];
+        foreach ($bodyParams as $val) {
+            $params[] = ["type" => "text", "text" => (string)$val];
+        }
+        $templateObj["components"] = [[
+            "type" => "body",
+            "parameters" => $params
+        ]];
+    }
+
+    $payload = json_encode([
+        "messaging_product" => "whatsapp",
+        "recipient_type" => "individual",
+        "to" => $cleanTo,
+        "type" => "template",
+        "template" => $templateObj
+    ]);
+
+    $ch = curl_init($url);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        "Authorization: Bearer {$token}",
+        "Content-Type: application/json"
+    ]);
+    curl_setopt($ch, CURLOPT_POST, 1);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 12);
+    $response = curl_exec($ch);
+    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    return [($httpCode >= 200 && $httpCode < 300), $response];
+}
+
 $db = getDb($dbPath);
 $uri = $_SERVER['REQUEST_URI'] ?? '';
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -1023,6 +1070,9 @@ if (strpos($uri, '/api/dashboard/broadcast') !== false) {
 
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
     $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
+    $templateName = trim($body['template_name'] ?? '');
+    $templateLang = trim($body['template_language'] ?? 'en_US');
+    $templateParams = $body['template_params'] ?? [];
 
     $sent = 0;
     $failed = 0;
@@ -1033,12 +1083,20 @@ if (strpos($uri, '/api/dashboard/broadcast') !== false) {
             $phone = preg_replace('/[^0-9]/', '', $item['phone'] ?? '');
             $msg = trim($item['message'] ?? '');
             $name = trim($item['name'] ?? 'Customer');
-            if (empty($phone) || empty($msg)) continue;
+            $itemTpl = trim($item['template_name'] ?? $templateName);
+            $itemLang = trim($item['template_language'] ?? $templateLang);
+            $itemParams = $item['template_params'] ?? $templateParams;
+            if (empty($phone) || (empty($msg) && empty($itemTpl))) continue;
 
             $success = false;
             $res = '';
             if ($sendViaMeta && $metaToken && $phoneId) {
-                list($success, $res) = sendMetaWhatsAppMessage($phone, $msg, $metaToken, $phoneId);
+                if (!empty($itemTpl)) {
+                    list($success, $res) = sendMetaWhatsAppTemplate($phone, $itemTpl, $itemLang, $itemParams, $metaToken, $phoneId);
+                    if (empty($msg)) $msg = "📋 [Template: {$itemTpl}]";
+                } else {
+                    list($success, $res) = sendMetaWhatsAppMessage($phone, $msg, $metaToken, $phoneId);
+                }
             } else {
                 $success = true;
                 $res = 'Simulated / local send';
@@ -1405,6 +1463,34 @@ if (strpos($uri, '/api/dashboard/calls') !== false && $method === 'GET') {
     echo json_encode([
         "calls" => $calls,
         "active_ringing" => $activeRinging ?: null
+    ]);
+    exit;
+}
+
+// Route 28: Fetch Approved Meta WhatsApp Templates (/api/dashboard/meta-templates)
+if (strpos($uri, '/api/dashboard/meta-templates') !== false) {
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $wabaId = $env['WHATSAPP_WABA_ID'] ?? '1554115966471758';
+    if (empty($metaToken)) {
+        echo json_encode(["success" => false, "templates" => [], "error" => "WHATSAPP_TOKEN not set"]);
+        exit;
+    }
+    list($code, $res, $err) = callMetaGraphApi(
+        "https://graph.facebook.com/v21.0/{$wabaId}/message_templates?fields=name,status,language,category,components&limit=50",
+        $metaToken,
+        'GET'
+    );
+    $decoded = json_decode($res, true);
+    $allTpls = $decoded['data'] ?? [];
+    $approved = array_values(array_filter($allTpls, function($t) {
+        return strtoupper($t['status'] ?? '') === 'APPROVED';
+    }));
+    echo json_encode([
+        "success" => ($code >= 200 && $code < 300),
+        "waba_id" => $wabaId,
+        "templates" => $approved,
+        "all_count" => count($allTpls),
+        "error" => $decoded['error']['message'] ?? $err
     ]);
     exit;
 }

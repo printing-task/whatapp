@@ -1980,7 +1980,22 @@ function deleteChatFromMenu() {
         }
 
         // Add New Customer Modal
-        function openAddCustomerModal() { document.getElementById('add-customer-modal').classList.remove('hidden'); }
+        async function openAddCustomerModal() {
+            document.getElementById('add-customer-modal').classList.remove('hidden');
+            const sel = document.getElementById('add-cust-template');
+            if (sel) {
+                try {
+                    const res = await fetch('/api/dashboard/meta-templates');
+                    if (res.ok) {
+                        const data = await res.json();
+                        const tpls = data.templates || [];
+                        if (tpls.length > 0) {
+                            sel.innerHTML = tpls.map(t => `<option value="${escapeHtml(t.name)}|${escapeHtml(t.language || 'en_US')}">${escapeHtml(t.name)} (${escapeHtml(t.language || 'en_US')} • ${escapeHtml(t.category || 'TEMPLATE')})</option>`).join('') + '<option value="">-- None (Only save customer) --</option>';
+                        }
+                    }
+                } catch (_) {}
+            }
+        }
         function closeAddCustomerModal() { document.getElementById('add-customer-modal').classList.add('hidden'); }
 
         async function handleAddCustomerSubmit(e) {
@@ -2020,8 +2035,10 @@ function deleteChatFromMenu() {
                     })
                 });
 
-                // If user entered a first message, dispatch via the same Broadcast/Meta engine
-                if (firstMsg) {
+                // If user selected a Meta Approved Template OR entered custom text, dispatch via Broadcast/Meta engine
+                const tplVal = (document.getElementById('add-cust-template')?.value || '').trim();
+                if (tplVal || firstMsg) {
+                    const [tplName, tplLang] = tplVal ? tplVal.split('|') : ['', 'en_US'];
                     const sendRes = await fetch('/api/dashboard/broadcast', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -2030,7 +2047,9 @@ function deleteChatFromMenu() {
                                 phone: rawPhone,
                                 name: name,
                                 category: category,
-                                message: firstMsg
+                                template_name: tplName || '',
+                                template_language: tplLang || 'en_US',
+                                message: firstMsg || (tplName ? `📋 [Template: ${tplName}]` : '')
                             }],
                             send_via_meta: true,
                             add_as_leads: false
@@ -2039,9 +2058,7 @@ function deleteChatFromMenu() {
                     const sendData = await sendRes.json().catch(() => ({}));
                     if (sendData.failed > 0 && sendData.results && sendData.results[0]) {
                         const rawResp = String(sendData.results[0].api_response || '');
-                        if (rawResp.includes('131047')) {
-                            alert("⚠️ Customer saved! Note: Meta blocked free-text because this new number hasn't messaged you in the last 24h. Use 'Insert Template' to send an approved template first.");
-                        }
+                        alert("⚠️ Meta Delivery Failed:\n" + rawResp.slice(0, 260));
                     }
                 }
 

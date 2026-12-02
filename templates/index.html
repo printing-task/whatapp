@@ -1434,9 +1434,17 @@
                         <input type="text" id="add-cust-category" placeholder="e.g. Flex, Wedding Card" class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"/>
                     </div>
                 </div>
+                <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                    <label class="block text-emerald-900 font-bold">Upfront Meta Approved Template <span class="text-[10px] font-semibold text-emerald-700">(Required for new customers)</span></label>
+                    <select id="add-cust-template" class="w-full bg-white text-slate-900 px-3 py-2 rounded-xl border border-emerald-200 focus:outline-none focus:border-emerald-500 text-xs font-semibold">
+                        <option value="hello_world|en_US">hello_world (en_US — Meta Default)</option>
+                        <option value="">-- None (Only save customer) --</option>
+                    </select>
+                    <p class="text-[10px] text-emerald-800">Meta requires an Approved Template to deliver the first upfront message to a new number. Once they reply, 24h free chat opens.</p>
+                </div>
                 <div>
-                    <label class="block text-slate-700 font-bold mb-1">First WhatsApp Message (Optional — sends immediately)</label>
-                    <textarea id="add-cust-message" rows="2" placeholder="e.g. Namaste! Welcome to printingtask. How can we help you?" class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"></textarea>
+                    <label class="block text-slate-700 font-bold mb-1">Or Custom Text (Only works if 24h window already open)</label>
+                    <textarea id="add-cust-message" rows="2" placeholder="Optional custom message..." class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"></textarea>
                 </div>
                 <div>
                     <label class="block text-slate-700 font-bold mb-1">Notes</label>
@@ -1844,7 +1852,7 @@
     </div>
 
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261202-add-cust-msg"></script>
+    <script src="/static/app.js?v=20261202-meta-templates"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT
