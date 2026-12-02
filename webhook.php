@@ -205,6 +205,75 @@ function sendMetaWhatsAppMessage($recipient, $text, $token, $phoneId) {
     return [$httpCode === 200, $response];
 }
 
+// 4B. Download WhatsApp Voice Note & Transcribe via Groq Whisper (Hindi / Hinglish / English)
+function downloadAndTranscribeWhatsAppAudio($audioId, $mimeType, $metaToken, $groqKey) {
+    if (empty($audioId) || empty($metaToken)) return [null, null, ''];
+
+    // 1. Get temporary media download URL from Meta Graph API
+    $ch = curl_init("https://graph.facebook.com/v21.0/{$audioId}");
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$metaToken}"]);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+    $metaRes = curl_exec($ch);
+    $metaCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($metaCode !== 200) return [null, null, ''];
+    $metaData = json_decode($metaRes, true);
+    $mediaDownloadUrl = $metaData['url'] ?? '';
+    if (empty($mediaDownloadUrl)) return [null, null, ''];
+
+    // 2. Download raw audio bytes
+    $ch2 = curl_init($mediaDownloadUrl);
+    curl_setopt($ch2, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$metaToken}", "User-Agent: printingtask-webhook/1.0"]);
+    curl_setopt($ch2, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch2, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch2, CURLOPT_TIMEOUT, 20);
+    $audioBytes = curl_exec($ch2);
+    $dlCode = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
+    curl_close($ch2);
+
+    if ($dlCode !== 200 || empty($audioBytes)) return [null, null, ''];
+
+    $ext = 'ogg';
+    if (stripos($mimeType, 'mpeg') !== false || stripos($mimeType, 'mp3') !== false) $ext = 'mp3';
+    elseif (stripos($mimeType, 'mp4') !== false || stripos($mimeType, 'm4a') !== false) $ext = 'm4a';
+    elseif (stripos($mimeType, 'wav') !== false) $ext = 'wav';
+
+    $uploadDir = __DIR__ . '/uploads';
+    if (!is_dir($uploadDir)) @mkdir($uploadDir, 0755, true);
+    $safeName = 'voice_' . preg_replace('/[^a-zA-Z0-9_-]/', '', $audioId) . '.' . $ext;
+    $localFile = $uploadDir . '/' . $safeName;
+    @file_put_contents($localFile, $audioBytes);
+    $publicUrl = '/uploads/' . $safeName;
+
+    // 3. Transcribe with Groq Whisper (supports Hindi, Hinglish, English automatically)
+    $transcript = '';
+    if (!empty($groqKey) && strpos($groqKey, 'gsk_your') === false && file_exists($localFile)) {
+        $ch3 = curl_init("https://api.groq.com/openai/v1/audio/transcriptions");
+        $cfile = new CURLFile($localFile, $mimeType ?: 'audio/ogg', $safeName);
+        curl_setopt($ch3, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$groqKey}"]);
+        curl_setopt($ch3, CURLOPT_POST, 1);
+        curl_setopt($ch3, CURLOPT_POSTFIELDS, [
+            "file" => $cfile,
+            "model" => "whisper-large-v3-turbo",
+            "response_format" => "json"
+        ]);
+        curl_setopt($ch3, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch3, CURLOPT_TIMEOUT, 20);
+        $wRes = curl_exec($ch3);
+        $wCode = curl_getinfo($ch3, CURLINFO_HTTP_CODE);
+        curl_close($ch3);
+
+        if ($wCode === 200) {
+            $wData = json_decode($wRes, true);
+            $transcript = trim($wData['text'] ?? '');
+        }
+    }
+
+    return [$publicUrl, $safeName, $transcript];
+}
+
 // ====================================================================
 // 5. ROUTING & REQUEST HANDLING
 // ====================================================================
@@ -319,22 +388,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $senderId = $msg['from'] ?? '';
                     $msgType = $msg['type'] ?? 'text';
                     $userText = '';
+                    $aiInputText = '';
+                    $mediaType = null;
+                    $mediaUrl = null;
+                    $mediaFilename = null;
 
                     if ($msgType === 'text') {
                         $userText = trim($msg['text']['body'] ?? '');
+                        $aiInputText = $userText;
                     } elseif ($msgType === 'image') {
+                        $mediaType = 'image';
                         $userText = trim($msg['image']['caption'] ?? '📷 [Photo Received]');
+                        $aiInputText = $userText;
                     } elseif ($msgType === 'document') {
+                        $mediaType = 'document';
                         $docName = $msg['document']['filename'] ?? 'File';
+                        $mediaFilename = $docName;
                         $userText = trim($msg['document']['caption'] ?? "📄 [Document: {$docName}]");
+                        $aiInputText = $userText;
+                    } elseif ($msgType === 'audio' || $msgType === 'voice') {
+                        $mediaType = 'audio';
+                        $audioObj = $msg[$msgType] ?? [];
+                        $audioId = $audioObj['id'] ?? '';
+                        $audioMime = $audioObj['mime_type'] ?? 'audio/ogg';
+                        list($mediaUrl, $mediaFilename, $transcript) = downloadAndTranscribeWhatsAppAudio($audioId, $audioMime, $metaToken, $groqKey);
+                        if (!empty($transcript)) {
+                            $userText = "🎤 [Voice Note]: " . $transcript;
+                            $aiInputText = $transcript;
+                        } else {
+                            $userText = "🎤 [Voice Note Received]";
+                            $aiInputText = "Customer sent a voice note.";
+                        }
                     }
 
                     if (empty($senderId) || empty($userText)) continue;
 
                     // 1. Save Inbound Message to SQLite
                     if ($db) {
-                        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, ?, ?, 'inbound', 'meta_whatsapp', 'received', ?)");
-                        $stmt->execute([$senderId, $senderName, $userText, json_encode($msg)]);
+                        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, media_type, media_url, media_filename) VALUES (?, ?, ?, 'inbound', 'meta_whatsapp', 'received', ?, ?, ?, ?)");
+                        $stmt->execute([$senderId, $senderName, $userText, json_encode($msg), $mediaType, $mediaUrl, $mediaFilename]);
 
                         // Open / extend 24-hour Meta service window
                         $expTs = time() + 86400; // 24 hours from now
@@ -355,7 +447,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     // 3. Generate AI Reply and Send Back to WhatsApp!
                     if ($botActive) {
-                        $replyText = getAiResponse($userText, $groqKey, $groqModel);
+                        $replyText = getAiResponse($aiInputText, $groqKey, $groqModel);
 
                         // Send back via Meta WhatsApp Cloud API
                         list($sentSuccess, $sendResult) = sendMetaWhatsAppMessage($senderId, $replyText, $metaToken, $phoneId);

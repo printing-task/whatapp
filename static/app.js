@@ -670,7 +670,7 @@ function deleteChatFromMenu() {
                     <div class="p-8 text-center text-slate-400 text-xs">
                         <i class="far fa-comments text-2xl mb-2 text-slate-300 block"></i>
                         No conversations yet.<br/>
-                        <button onclick="openSimulateModal()" class="mt-2 text-emerald-600 font-bold hover:underline">Simulate customer message</button>
+                        <button onclick="openAddCustomerModal()" class="mt-2 text-emerald-600 font-bold hover:underline">+ Add New Customer</button>
                     </div>
                 `;
                 return;
@@ -971,6 +971,15 @@ function deleteChatFromMenu() {
                             <a href="${m.media_url}" target="_blank" download="${docName}" class="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition" title="Download Document">
                                 <i class="fas fa-download text-xs"></i>
                             </a>
+                        </div>
+                    `;
+                } else if (m.media_type === 'audio' && m.media_url) {
+                    mediaBlock = `
+                        <div class="mb-1.5 p-2 bg-white/95 rounded-xl border border-slate-200/80 max-w-full sm:max-w-[280px]">
+                            <div class="flex items-center space-x-1.5 text-[10px] font-bold text-emerald-700 mb-1">
+                                <i class="fas fa-microphone"></i><span>Voice Note</span>
+                            </div>
+                            <audio controls preload="metadata" src="${m.media_url}" class="w-full h-8"></audio>
                         </div>
                     `;
                 }
@@ -1960,48 +1969,62 @@ function deleteChatFromMenu() {
             }
         }
 
-        // Simulate Modal
-        function openSimulateModal() { document.getElementById('simulate-modal').classList.remove('hidden'); }
-        function closeSimulateModal() { document.getElementById('simulate-modal').classList.add('hidden'); }
+        // Add New Customer Modal
+        function openAddCustomerModal() { document.getElementById('add-customer-modal').classList.remove('hidden'); }
+        function closeAddCustomerModal() { document.getElementById('add-customer-modal').classList.add('hidden'); }
 
-        async function handleSimulateSubmit(e) {
+        async function handleAddCustomerSubmit(e) {
             e.preventDefault();
-            const phone = document.getElementById('sim-phone').value.trim();
-            const name = document.getElementById('sim-name').value.trim();
-            const msg = document.getElementById('sim-message').value.trim();
-            const autoReply = document.getElementById('sim-auto-reply').checked;
-            const btn = document.getElementById('sim-submit-btn');
+            let rawPhone = (document.getElementById('add-cust-phone')?.value || '').replace(/[^0-9]/g, '');
+            if (rawPhone.length === 10) rawPhone = '91' + rawPhone;
+            const name = (document.getElementById('add-cust-name')?.value || '').trim() || 'Customer';
+            const businessName = (document.getElementById('add-cust-business')?.value || '').trim();
+            const category = (document.getElementById('add-cust-category')?.value || '').trim() || 'Customer';
+            const notes = (document.getElementById('add-cust-notes')?.value || '').trim();
+            const btn = document.getElementById('add-cust-submit-btn');
 
-            btn.disabled = true;
-            btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Sending...`;
+            if (!rawPhone) { alert('Please enter a valid phone number.'); return; }
+            if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Saving...</span>'; }
 
             try {
-                if (autoReply) {
-                    closeSimulateModal();
-                    currentPhone = phone;
-                    currentContactName = name || 'Customer';
-                    appendOptimisticChatTyping(msg);
-                }
-
-                const res = await fetch('/api/dashboard/simulate-inbound', {
+                await fetch('/api/dashboard/leads', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone, name, message: msg, auto_reply: autoReply })
+                    body: JSON.stringify({
+                        phone: rawPhone,
+                        name: name,
+                        business_name: businessName,
+                        category: category,
+                        status: 'New',
+                        source: 'Manual Add'
+                    })
+                });
+                await fetch('/api/dashboard/contact/profile', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        phone: rawPhone,
+                        tags: category,
+                        notes: notes
+                    })
                 });
 
-                if (res.ok) {
-                    closeSimulateModal();
-                    currentPhone = phone;
-                    currentContactName = name || 'Customer';
-                }
-            } catch (err) {
-                alert("Simulation error: " + err.message);
-            } finally {
-                localTypingPhone = null;
-                document.getElementById('active-typing-badge')?.classList.add('hidden');
-                btn.disabled = false;
-                btn.innerHTML = `<i class="fas fa-paper-plane"></i> <span>Send & Reply</span>`;
+                closeAddCustomerModal();
+                document.getElementById('add-cust-phone').value = '';
+                document.getElementById('add-cust-name').value = '';
+                document.getElementById('add-cust-business').value = '';
+                document.getElementById('add-cust-category').value = '';
+                document.getElementById('add-cust-notes').value = '';
+
+                switchTab('chats');
+                currentPhone = rawPhone;
+                currentContactName = name;
                 await fetchData(true);
+                selectConversation(rawPhone, name);
+            } catch (err) {
+                alert('Error adding customer: ' + err.message);
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i><span>Save &amp; Open Chat</span>'; }
             }
         }
 

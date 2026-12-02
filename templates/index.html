@@ -231,8 +231,8 @@
         <!-- RIGHT: WALLET, SIMULATOR & REFRESH -->
         <div class="flex items-center space-x-1.5 sm:space-x-2 flex-shrink-0">
             
-            <button onclick="openSimulateModal()" title="New Customer Simulator" class="flex items-center space-x-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
-                <i class="fas fa-plus"></i><span class="hidden lg:inline">Simulator</span>
+            <button onclick="openAddCustomerModal()" title="Add New Customer" class="flex items-center space-x-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
+                <i class="fas fa-user-plus"></i><span class="hidden lg:inline">Add Customer</span>
             </button>
             <button onclick="fetchData(true)" title="Refresh" class="w-9 h-9 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
                 <i class="fas fa-rotate-right text-xs" id="refresh-icon"></i>
@@ -1405,37 +1405,43 @@
         </div>
     </div>
 
-    <!-- ================= MODAL: SIMULATE ================= -->
-    <div id="simulate-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[100] hidden flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+    <!-- ================= MODAL: ADD NEW CUSTOMER ================= -->
+    <div id="add-customer-modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[100] hidden flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
         <div class="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl max-w-md w-full p-4 sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto">
             <div class="flex items-center justify-between pb-3.5 border-b border-slate-100">
                 <div class="flex items-center space-x-2.5 min-w-0">
-                    <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-base flex-shrink-0"><i class="fas fa-mobile-screen"></i></div>
-                    <h3 class="font-extrabold text-slate-900 text-base truncate">Simulate Inbound WhatsApp</h3>
+                    <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-base flex-shrink-0"><i class="fas fa-user-plus"></i></div>
+                    <h3 class="font-extrabold text-slate-900 text-base truncate">Add New Customer</h3>
                 </div>
-                <button onclick="closeSimulateModal()" class="text-slate-400 hover:text-slate-700 p-1 flex-shrink-0"><i class="fas fa-times"></i></button>
+                <button onclick="closeAddCustomerModal()" class="text-slate-400 hover:text-slate-700 p-1 flex-shrink-0"><i class="fas fa-times"></i></button>
             </div>
-            <form onsubmit="handleSimulateSubmit(event)" class="space-y-4 mt-4 text-xs">
+            <form onsubmit="handleAddCustomerSubmit(event)" class="space-y-4 mt-4 text-xs">
                 <div>
-                    <label class="block text-slate-700 font-bold mb-1">Customer Phone Number</label>
-                    <input type="text" id="sim-phone" value="+14155550199" required class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 font-mono"/>
+                    <label class="block text-slate-700 font-bold mb-1">Customer Phone Number <span class="text-red-500">*</span></label>
+                    <input type="text" id="add-cust-phone" placeholder="e.g. 9826012345 or 919826012345" required class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 font-mono"/>
                 </div>
                 <div>
-                    <label class="block text-slate-700 font-bold mb-1">Customer Name</label>
-                    <input type="text" id="sim-name" value="Michael Chen" required class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"/>
+                    <label class="block text-slate-700 font-bold mb-1">Customer Name <span class="text-red-500">*</span></label>
+                    <input type="text" id="add-cust-name" placeholder="e.g. Rajesh Sharma" required class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"/>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-slate-700 font-bold mb-1">Business / Shop Name</label>
+                        <input type="text" id="add-cust-business" placeholder="Optional" class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"/>
+                    </div>
+                    <div>
+                        <label class="block text-slate-700 font-bold mb-1">Category / Tag</label>
+                        <input type="text" id="add-cust-category" placeholder="e.g. Flex, Wedding Card" class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"/>
+                    </div>
                 </div>
                 <div>
-                    <label class="block text-slate-700 font-bold mb-1">Incoming Message Body</label>
-                    <textarea id="sim-message" rows="3" required class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500">Hello! I would like to order 100 color brochures for an event tomorrow.</textarea>
-                </div>
-                <div class="flex items-center space-x-2">
-                    <input type="checkbox" id="sim-auto-reply" checked class="rounded text-emerald-600 focus:ring-0">
-                    <label for="sim-auto-reply" class="text-slate-700 font-bold">Trigger Support Agent AI Reply</label>
+                    <label class="block text-slate-700 font-bold mb-1">Notes</label>
+                    <textarea id="add-cust-notes" rows="2" placeholder="Requirement or address notes..." class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"></textarea>
                 </div>
                 <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-3.5 border-t border-slate-100">
-                    <button type="button" onclick="closeSimulateModal()" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Cancel</button>
-                    <button type="submit" id="sim-submit-btn" class="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center space-x-2 shadow-sm">
-                        <i class="fas fa-paper-plane"></i><span>Send & Reply</span>
+                    <button type="button" onclick="closeAddCustomerModal()" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold">Cancel</button>
+                    <button type="submit" id="add-cust-submit-btn" class="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center space-x-2 shadow-sm">
+                        <i class="fas fa-check"></i><span>Save &amp; Open Chat</span>
                     </button>
                 </div>
             </form>
@@ -1829,7 +1835,7 @@
     </div>
 
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261201-cloud-calling-v2"></script>
+    <script src="/static/app.js?v=20261202-audio-addcust"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT

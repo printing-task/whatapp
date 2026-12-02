@@ -13,7 +13,7 @@ from dotenv import load_dotenv, set_key
 # Import internal modules
 try:
     from api import db
-    from api.bot_engine import generate_ai_reply
+    from api.bot_engine import generate_ai_reply, transcribe_audio_with_groq
     from api.whatsapp_service import (
         get_env_var,
         send_meta_whatsapp_message,
@@ -24,7 +24,7 @@ try:
     )
 except ImportError:
     import db
-    from bot_engine import generate_ai_reply
+    from bot_engine import generate_ai_reply, transcribe_audio_with_groq
     from whatsapp_service import (
         get_env_var,
         send_meta_whatsapp_message,
@@ -181,18 +181,20 @@ async def handle_meta_webhook(request: Request):
                 # 2. PROCESS INBOUND MESSAGES
                 for msg in val.get("messages", []):
                     msg_type = msg.get("type")
-                    if msg_type in ["text", "image", "document"]:
+                    if msg_type in ["text", "image", "document", "audio", "voice"]:
                         sender_id = msg.get("from")
                         if not sender_id:
                             continue
 
                         user_text = ""
+                        ai_input_text = ""
                         media_type = None
                         media_url = None
                         media_filename = None
 
                         if msg_type == "text":
                             user_text = msg.get("text", {}).get("body", "").strip()
+                            ai_input_text = user_text
                         elif msg_type == "image":
                             media_type = "image"
                             img_data = msg.get("image", {})
@@ -202,6 +204,7 @@ async def handle_meta_webhook(request: Request):
                                 media_url, media_filename, _ = download_meta_media(media_id, ".jpg")
                             if not user_text:
                                 user_text = "📷 [Photo Received]"
+                            ai_input_text = user_text
                         elif msg_type == "document":
                             media_type = "document"
                             doc_data = msg.get("document", {})
@@ -214,6 +217,24 @@ async def handle_meta_webhook(request: Request):
                                 media_filename = orig_fname
                             if not user_text:
                                 user_text = f"📄 [Document: {media_filename or 'File'}]"
+                            ai_input_text = user_text
+                        elif msg_type in ("audio", "voice"):
+                            media_type = "audio"
+                            audio_data = msg.get(msg_type, {})
+                            media_id = audio_data.get("id")
+                            mime_type = audio_data.get("mime_type", "audio/ogg")
+                            ext = ".mp3" if "mpeg" in mime_type else (".m4a" if "mp4" in mime_type else ".ogg")
+                            if media_id:
+                                media_url, media_filename, _ = download_meta_media(media_id, ext)
+                                if media_filename:
+                                    local_audio_path = os.path.join(UPLOADS_DIR, media_filename)
+                                    transcript = transcribe_audio_with_groq(local_audio_path, get_env_var("GROQ_API_KEY"))
+                                    if transcript:
+                                        user_text = f"🎤 [Voice Note]: {transcript}"
+                                        ai_input_text = transcript
+                            if not user_text:
+                                user_text = "🎤 [Voice Note Received]"
+                                ai_input_text = "Customer sent a voice note."
 
                         # 1. Save Inbound Message
                         db.save_message(
@@ -240,7 +261,7 @@ async def handle_meta_webhook(request: Request):
                             groq_key = get_env_var("GROQ_API_KEY")
                             groq_model = get_env_var("GROQ_MODEL", "llama-3.3-70b-versatile")
 
-                            if media_type:
+                            if media_type and media_type != "audio":
                                 reply = (
                                     f"Thank you for sharing your {media_type}! 📄\n\n"
                                     "We have received your file at **printingtask**. "
@@ -250,7 +271,7 @@ async def handle_meta_webhook(request: Request):
                                 latency_ms = 0.0
                                 engine_used = "printingtask Assistant"
                             else:
-                                reply, latency_ms, engine_used = generate_ai_reply(user_text, groq_key, groq_model)
+                                reply, latency_ms, engine_used = generate_ai_reply(ai_input_text or user_text, groq_key, groq_model)
 
                             # Send to WhatsApp
                             success, send_res = send_meta_whatsapp_message(sender_id, reply)

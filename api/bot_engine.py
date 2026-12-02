@@ -191,6 +191,27 @@ def run_smart_customer_support_fallback(user_prompt: str) -> str:
         f"Our support desk is on standby. How else may I assist you with your booking or project today?"
     )
 
+def transcribe_audio_with_groq(file_path: str, groq_api_key: str = "") -> str:
+    """Transcribe a WhatsApp voice note (Hindi, Hinglish, English) using Groq Whisper."""
+    if not file_path or not os.path.exists(file_path):
+        return ""
+    if not groq_api_key or not groq_api_key.strip() or groq_api_key.startswith("gsk_your"):
+        return ""
+    try:
+        client = Groq(api_key=groq_api_key.strip())
+        with open(file_path, "rb") as audio_file:
+            transcription = client.audio.transcriptions.create(
+                file=(os.path.basename(file_path), audio_file.read()),
+                model="whisper-large-v3-turbo",
+                response_format="json"
+            )
+        text = getattr(transcription, "text", None) or (transcription.get("text") if isinstance(transcription, dict) else "")
+        return (text or "").strip()
+    except Exception as e:
+        logger.error(f"Groq Whisper Transcription Error: {e}")
+        return ""
+
+
 def generate_ai_reply(user_prompt: str, groq_api_key: str = "", groq_model: str = "llama-3.3-70b-versatile") -> tuple[str, float, str]:
     """
     Generate Customer Support response with Groq Cloud AI or smart fallback.
