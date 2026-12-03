@@ -2518,7 +2518,7 @@ function deleteChatFromMenu() {
                 if (badge) {
                     badge.classList.remove('hidden');
                     badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-extrabold flex items-center space-x-1 border bg-emerald-100 text-emerald-800 border-emerald-300';
-                    badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse mr-1"></span>Free Window (${timeLeft}) • ₹0 Free`;
+                    badge.innerHTML = `<span>🟢 Free Window (${timeLeft}) • ₹0 Free</span>`;
                 }
                 if (promoBtn) promoBtn.classList.remove('hidden');
             } else if (conv) {

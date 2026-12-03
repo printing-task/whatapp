@@ -7,7 +7,15 @@
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-cache, no-store, must-revalidate');
 
-$dbPath = __DIR__ . '/whatsapp_messages.db';
+$storageDir = __DIR__ . '/storage';
+if (!is_dir($storageDir)) @mkdir($storageDir, 0755, true);
+if (!file_exists($storageDir . '/.htaccess')) {
+    @file_put_contents($storageDir . '/.htaccess', "Order allow,deny\nDeny from all\n");
+}
+$dbPath = $storageDir . '/whatsapp_crm.db';
+if (!file_exists($dbPath) && file_exists(__DIR__ . '/whatsapp_messages.db')) {
+    @copy(__DIR__ . '/whatsapp_messages.db', $dbPath);
+}
 $envPath = __DIR__ . '/.env';
 
 // 1. Helper to read .env

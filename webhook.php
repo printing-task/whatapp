@@ -4,7 +4,15 @@
 // ====================================================================
 
 $envFile = __DIR__ . '/.env';
-$dbPath = __DIR__ . '/whatsapp_messages.db';
+$storageDir = __DIR__ . '/storage';
+if (!is_dir($storageDir)) @mkdir($storageDir, 0755, true);
+if (!file_exists($storageDir . '/.htaccess')) {
+    @file_put_contents($storageDir . '/.htaccess', "Order allow,deny\nDeny from all\n");
+}
+$dbPath = $storageDir . '/whatsapp_crm.db';
+if (!file_exists($dbPath) && file_exists(__DIR__ . '/whatsapp_messages.db')) {
+    @copy(__DIR__ . '/whatsapp_messages.db', $dbPath);
+}
 
 // 1. Read .env file
 function loadEnv($path) {
@@ -420,30 +428,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $uStmt->execute([$finalSt, json_encode($stObj), '%' . $wamid . '%']);
                     }
 
-                    // Store Meta's exact 24h conversation expiration_timestamp & pricing metadata
+                    // Store Meta's exact 24h conversation expiration_timestamp & PMP pricing metadata
                     $recipientId = preg_replace('/[^0-9]/', '', $stObj['recipient_id'] ?? '');
                     $conv = $stObj['conversation'] ?? [];
                     $pricing = $stObj['pricing'] ?? [];
-                    if ($db && !empty($recipientId) && !empty($conv)) {
-                        $metaConvId = $conv['id'] ?? '';
-                        $expTs = isset($conv['expiration_timestamp']) ? (int)$conv['expiration_timestamp'] : null;
-                        $originType = $conv['origin']['type'] ?? ($pricing['category'] ?? 'service');
-                        $pricingCat = $pricing['category'] ?? $originType;
-                        $isBillable = !empty($pricing['billable']) ? 1 : 0;
+                    $errCodeNum = (int)($stObj['errors'][0]['code'] ?? 0);
 
-                        if ($expTs) {
-                            $mcStmt = $db->prepare("
-                                INSERT INTO meta_conversations (phone_number, meta_conversation_id, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
-                                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    if ($db && !empty($recipientId)) {
+                        if ($errCodeNum === 131047) {
+                            // Meta officially confirmed 24-hour customer service window is EXPIRED
+                            $expStmt = $db->prepare("
+                                INSERT INTO meta_conversations (phone_number, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
+                                VALUES (?, 'expired', 'service', 1, 0, CURRENT_TIMESTAMP)
                                 ON CONFLICT(phone_number) DO UPDATE SET
-                                    meta_conversation_id = COALESCE(NULLIF(excluded.meta_conversation_id, ''), meta_conversations.meta_conversation_id),
-                                    origin_type = excluded.origin_type,
-                                    pricing_category = excluded.pricing_category,
-                                    is_billable = excluded.is_billable,
-                                    expiration_timestamp = excluded.expiration_timestamp,
+                                    origin_type = 'expired',
+                                    expiration_timestamp = 0,
                                     updated_at = CURRENT_TIMESTAMP
                             ");
-                            $mcStmt->execute([$recipientId, $metaConvId, $originType, $pricingCat, $isBillable, $expTs]);
+                            $expStmt->execute([$recipientId]);
+                        } else {
+                            $metaConvId = $conv['id'] ?? '';
+                            $expTs = isset($conv['expiration_timestamp']) ? (int)$conv['expiration_timestamp'] : 0;
+                            $pricingType = strtolower($pricing['type'] ?? '');
+                            $originType = $conv['origin']['type'] ?? ($pricingType ?: ($pricing['category'] ?? 'service'));
+                            $pricingCat = $pricing['category'] ?? 'service';
+                            $isBillable = !empty($pricing['billable']) ? 1 : 0;
+
+                            if ($expTs > 0) {
+                                $mcStmt = $db->prepare("
+                                    INSERT INTO meta_conversations (phone_number, meta_conversation_id, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
+                                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                                    ON CONFLICT(phone_number) DO UPDATE SET
+                                        meta_conversation_id = COALESCE(NULLIF(excluded.meta_conversation_id, ''), meta_conversations.meta_conversation_id),
+                                        origin_type = excluded.origin_type,
+                                        pricing_category = excluded.pricing_category,
+                                        is_billable = excluded.is_billable,
+                                        expiration_timestamp = MAX(COALESCE(meta_conversations.expiration_timestamp, 0), excluded.expiration_timestamp),
+                                        updated_at = CURRENT_TIMESTAMP
+                                ");
+                                $mcStmt->execute([$recipientId, $metaConvId, $originType, $pricingCat, $isBillable, $expTs]);
+                            } elseif ($pricingType === 'free_customer_service' || ($pricingCat === 'service' && $isBillable === 0 && in_array($stVal, ['sent', 'delivered', 'read']))) {
+                                // Meta PMP confirmed free 24-hour customer service window is ACTIVE
+                                $stTs = !empty($stObj['timestamp']) ? (int)$stObj['timestamp'] : time();
+                                $fallbackExp = $stTs + 86400;
+                                $mcStmt = $db->prepare("
+                                    INSERT INTO meta_conversations (phone_number, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
+                                    VALUES (?, 'free_customer_service', 'service', 0, ?, CURRENT_TIMESTAMP)
+                                    ON CONFLICT(phone_number) DO UPDATE SET
+                                        origin_type = 'free_customer_service',
+                                        pricing_category = 'service',
+                                        is_billable = 0,
+                                        expiration_timestamp = CASE WHEN COALESCE(meta_conversations.expiration_timestamp, 0) > ? THEN meta_conversations.expiration_timestamp ELSE ? END,
+                                        updated_at = CURRENT_TIMESTAMP
+                                ");
+                                $mcStmt->execute([$recipientId, $fallbackExp, time(), $fallbackExp]);
+                            }
                         }
                     }
                 }
@@ -493,10 +532,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, media_type, media_url, media_filename) VALUES (?, ?, ?, 'inbound', 'meta_whatsapp', 'received', ?, ?, ?, ?)");
                         $stmt->execute([$senderId, $senderName, $userText, json_encode($msg), $mediaType, $mediaUrl, $mediaFilename]);
 
-                        // Open / extend 24-hour Meta service window
-                        $expTs = time() + 86400; // 24 hours from now
-                        $wStmt = $db->prepare("INSERT INTO meta_conversations (phone_number, expiration_timestamp, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(phone_number) DO UPDATE SET expiration_timestamp = excluded.expiration_timestamp, updated_at = CURRENT_TIMESTAMP");
-                        $wStmt->execute([$senderId, $expTs]);
+                        // Open / extend 24-hour Meta service window from Meta's exact message timestamp
+                        $cleanSender = preg_replace('/[^0-9]/', '', $senderId);
+                        $msgTs = !empty($msg['timestamp']) ? (int)$msg['timestamp'] : time();
+                        $expTs = $msgTs + 86400; // 24 hours from Meta inbound message timestamp
+                        $wStmt = $db->prepare("INSERT INTO meta_conversations (phone_number, origin_type, pricing_category, is_billable, expiration_timestamp, last_inbound_time, updated_at) VALUES (?, 'free_customer_service', 'service', 0, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT(phone_number) DO UPDATE SET origin_type = 'free_customer_service', is_billable = 0, expiration_timestamp = excluded.expiration_timestamp, last_inbound_time = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP");
+                        $wStmt->execute([$cleanSender, $expTs]);
                     }
 
                     // 2. Check if Bot is enabled for this customer
