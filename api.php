@@ -319,6 +319,7 @@ function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $ca
     if (empty($token) || empty($phoneId) || empty($filePath) || !file_exists($filePath)) {
         return [false, "Missing Token, Phone ID, or uploaded file"];
     }
+    @set_time_limit(300);
 
     // 1. Upload binary file to Meta /{phone_id}/media
     $uploadUrl = "https://graph.facebook.com/v21.0/{$phoneId}/media";
@@ -331,7 +332,7 @@ function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $ca
         "file" => $cfile
     ]);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 240);
     $upRes = curl_exec($ch);
     $upCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $upErr = curl_error($ch);
@@ -343,7 +344,7 @@ function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $ca
         return [false, "Media upload failed ({$upCode}): " . ($upRes ?: $upErr)];
     }
 
-    // 2. Send the uploaded Media ID as document or image
+    // 2. Send the uploaded Media ID as document, image, audio, or video
     $cleanTo = preg_replace('/[^0-9]/', '', $recipient);
     $msgUrl = "https://graph.facebook.com/v21.0/{$phoneId}/messages";
     $typeKey = in_array($mediaType, ['image', 'document', 'audio', 'video']) ? $mediaType : 'document';
@@ -372,7 +373,7 @@ function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $ca
     curl_setopt($ch2, CURLOPT_POST, 1);
     curl_setopt($ch2, CURLOPT_POSTFIELDS, $payload);
     curl_setopt($ch2, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch2, CURLOPT_TIMEOUT, 15);
+    curl_setopt($ch2, CURLOPT_TIMEOUT, 30);
     $msgRes = curl_exec($ch2);
     $msgCode = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
     $msgErr = curl_error($ch2);
@@ -535,6 +536,32 @@ if (strpos($uri, '/api/dashboard/messages') !== false) {
     $stmt->execute([$phone, '+' . $clean, $clean]);
     $msgs = $stmt->fetchAll();
 
+    // Auto-recover media_url via streaming media-proxy for any inbound attachments saved before download support
+    foreach ($msgs as &$m) {
+        if (empty($m['media_url']) && !empty($m['raw_payload'])) {
+            $raw = json_decode($m['raw_payload'], true);
+            if (is_array($raw)) {
+                $mTypeFound = '';
+                $mIdFound = '';
+                $mNameFound = '';
+                foreach (['document', 'image', 'video', 'audio'] as $tKey) {
+                    if (!empty($raw[$tKey]['id'])) {
+                        $mTypeFound = $tKey;
+                        $mIdFound = $raw[$tKey]['id'];
+                        $mNameFound = $raw[$tKey]['filename'] ?? ($tKey . ($tKey === 'document' ? '.pdf' : ($tKey === 'image' ? '.jpg' : ($tKey === 'video' ? '.mp4' : '.ogg'))));
+                        break;
+                    }
+                }
+                if ($mIdFound) {
+                    if (empty($m['media_type'])) $m['media_type'] = $mTypeFound;
+                    if (empty($m['media_filename'])) $m['media_filename'] = $mNameFound;
+                    $m['media_url'] = '/api/dashboard/media-proxy?id=' . urlencode($mIdFound) . '&name=' . urlencode($m['media_filename']);
+                }
+            }
+        }
+    }
+    unset($m);
+
     $bStmt = $db->prepare("SELECT bot_enabled FROM contact_settings WHERE phone_number = ? OR phone_number = ? OR REPLACE(phone_number, '+', '') = ? LIMIT 1");
     $bStmt->execute([$phone, '+' . $clean, $clean]);
     $botRow = $bStmt->fetch();
@@ -691,6 +718,20 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
 
 // Route 6: Send Media Attachment (/api/dashboard/send-media)
 if (strpos($uri, '/api/dashboard/send-media') !== false) {
+    @set_time_limit(300);
+
+    // Detect PHP post_max_size overflow when large files (> limit) empty $_POST & $_FILES
+    $contentLen = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+    if (empty($_POST) && empty($_FILES) && $contentLen > 0) {
+        $mb = round($contentLen / (1024 * 1024), 1);
+        http_response_code(413);
+        echo json_encode([
+            "success" => false,
+            "error" => "File ({$mb} MB) exceeds server upload limit (upload_max_filesize=" . ini_get('upload_max_filesize') . ", post_max_size=" . ini_get('post_max_size') . ")."
+        ]);
+        exit;
+    }
+
     $phone = trim($_POST['phone'] ?? '');
     $caption = trim($_POST['caption'] ?? '');
     $mediaType = trim($_POST['media_type'] ?? 'image');
@@ -706,6 +747,8 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
     $savedUrl = '';
     $savedFilePath = '';
     $savedMime = '';
+    $fileSize = 0;
+    $autoConvertedDoc = false;
 
     if (isset($_FILES['file']) && $_FILES['file']['error'] === UPLOAD_ERR_OK) {
         $uploadDir = __DIR__ . '/uploads';
@@ -720,19 +763,38 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
             $savedFilename = $origName;
             $savedUrl = '/uploads/' . $safeName;
             $savedFilePath = $target;
+            $fileSize = @filesize($target) ?: 0;
 
-            // Auto-detect document vs image by extension/mime
+            // Auto-detect document / image / video by extension & enforce Meta size caps
             $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
             if (in_array($ext, ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'cdr', 'ai', 'psd'])) {
                 $mediaType = 'document';
                 if ($ext === 'pdf' && empty($savedMime)) $savedMime = 'application/pdf';
+            } elseif (in_array($ext, ['mp4', '3gp', 'mov'])) {
+                if ($fileSize > 15.5 * 1024 * 1024) {
+                    $mediaType = 'document';
+                    $autoConvertedDoc = true;
+                } else {
+                    $mediaType = 'video';
+                }
             } elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'webp'])) {
                 $mediaType = 'image';
             }
+
+            // Meta caps type=image at 5 MB; auto-send >4.8 MB images as uncompressed Document (up to 100 MB)
+            if ($mediaType === 'image' && $fileSize > 4800000) {
+                $mediaType = 'document';
+                $autoConvertedDoc = true;
+            }
         }
     } elseif (isset($_FILES['file']) && $_FILES['file']['error'] !== UPLOAD_ERR_NO_FILE) {
-        http_response_code(400);
-        echo json_encode(["success" => false, "error" => "File upload failed (PHP error code " . $_FILES['file']['error'] . ")"]);
+        $errCode = (int)$_FILES['file']['error'];
+        $errMsg = "File upload failed (PHP error code {$errCode})";
+        if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+            $errMsg = "File exceeds PHP limit (upload_max_filesize=" . ini_get('upload_max_filesize') . ", post_max_size=" . ini_get('post_max_size') . ").";
+        }
+        http_response_code(413);
+        echo json_encode(["success" => false, "error" => $errMsg]);
         exit;
     }
 
@@ -768,6 +830,8 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
         "media_type" => $mediaType,
         "media_url" => $savedUrl,
         "filename" => $savedFilename,
+        "file_size" => $fileSize,
+        "auto_sent_as_document" => $autoConvertedDoc,
         "api_response" => $apiResponse
     ]);
     exit;
@@ -1847,6 +1911,99 @@ if (strpos($uri, '/api/dashboard/catalog') !== false && $method === 'GET') {
         "products" => $products,
         "error" => $decoded['error']['message'] ?? ($prodErr ?: $err)
     ]);
+    exit;
+}
+
+// Route 30: Streaming Media Proxy for Customer >10MB Attachments (/api/dashboard/media-proxy)
+if (strpos($uri, '/api/dashboard/media-proxy') !== false) {
+    $mediaId = preg_replace('/[^a-zA-Z0-9_-]/', '', $_GET['id'] ?? '');
+    $origName = basename($_GET['name'] ?? 'file');
+    $forceDownload = !empty($_GET['download']);
+    $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
+
+    if (empty($mediaId)) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "Media ID is required"]);
+        exit;
+    }
+
+    $cacheDir = __DIR__ . '/uploads';
+    if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
+    $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', $origName ?: 'file');
+    $cacheFile = $cacheDir . '/proxy_' . $mediaId . '_' . $safeName;
+
+    if (!file_exists($cacheFile) || filesize($cacheFile) === 0) {
+        if (empty($metaToken)) {
+            http_response_code(500);
+            echo json_encode(["success" => false, "error" => "WHATSAPP_TOKEN not configured"]);
+            exit;
+        }
+        @set_time_limit(0);
+
+        $ch = curl_init("https://graph.facebook.com/v21.0/{$mediaId}");
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$metaToken}"]);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        $metaRes = curl_exec($ch);
+        $metaCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        $metaData = json_decode($metaRes, true);
+        $downloadUrl = $metaData['url'] ?? '';
+        if ($metaCode !== 200 || empty($downloadUrl)) {
+            http_response_code(502);
+            echo json_encode(["success" => false, "error" => "Failed to resolve Meta media URL ({$metaCode})"]);
+            exit;
+        }
+
+        $fp = @fopen($cacheFile, 'wb');
+        if (!$fp) {
+            http_response_code(500);
+            echo json_encode(["success" => false, "error" => "Cannot open cache file for writing"]);
+            exit;
+        }
+
+        $ch2 = curl_init($downloadUrl);
+        curl_setopt($ch2, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$metaToken}", "User-Agent: printingtask-proxy/1.0"]);
+        curl_setopt($ch2, CURLOPT_FILE, $fp);
+        curl_setopt($ch2, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($ch2, CURLOPT_TIMEOUT, 300);
+        curl_exec($ch2);
+        $dlCode = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
+        curl_close($ch2);
+        @fclose($fp);
+
+        if ($dlCode !== 200 || !file_exists($cacheFile) || filesize($cacheFile) === 0) {
+            @unlink($cacheFile);
+            http_response_code(502);
+            echo json_encode(["success" => false, "error" => "Failed to download media bytes from Meta ({$dlCode})"]);
+            exit;
+        }
+    }
+
+    $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+    $mimeMap = [
+        'pdf' => 'application/pdf',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+        'mp4' => 'video/mp4',
+        'ogg' => 'audio/ogg',
+        'mp3' => 'audio/mpeg',
+        'txt' => 'text/plain',
+        'csv' => 'text/csv',
+        'zip' => 'application/zip'
+    ];
+    $mime = $mimeMap[$ext] ?? (@mime_content_type($cacheFile) ?: 'application/octet-stream');
+
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: ' . $mime);
+    header('Content-Disposition: ' . ($forceDownload ? 'attachment' : 'inline') . '; filename="' . addslashes($origName) . '"');
+    header('Content-Length: ' . filesize($cacheFile));
+    header('Accept-Ranges: bytes');
+    header('Cache-Control: private, max-age=86400');
+    readfile($cacheFile);
     exit;
 }
 

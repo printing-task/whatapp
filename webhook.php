@@ -307,6 +307,89 @@ function downloadAndTranscribeWhatsAppAudio($audioId, $mimeType, $metaToken, $gr
     return [$publicUrl, $safeName, $transcript];
 }
 
+// 4C. Download Inbound WhatsApp Image/Document/Video (Streams <=15MB to disk; >15MB via media-proxy)
+function downloadWhatsAppMediaFile($mediaId, $origFilename, $mimeType, $metaToken) {
+    if (empty($mediaId)) return [null, $origFilename ?: 'file'];
+
+    $extMap = [
+        'application/pdf' => 'pdf',
+        'image/jpeg' => 'jpg',
+        'image/jpg' => 'jpg',
+        'image/png' => 'png',
+        'image/webp' => 'webp',
+        'video/mp4' => 'mp4',
+        'video/3gpp' => '3gp',
+        'application/msword' => 'doc',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+        'application/vnd.ms-excel' => 'xls',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+        'application/zip' => 'zip',
+        'text/plain' => 'txt',
+        'text/csv' => 'csv'
+    ];
+
+    $cleanId = preg_replace('/[^a-zA-Z0-9_-]/', '', $mediaId);
+    $extFromName = $origFilename ? strtolower(pathinfo($origFilename, PATHINFO_EXTENSION)) : '';
+    $ext = $extFromName ?: ($extMap[strtolower(explode(';', $mimeType)[0])] ?? 'bin');
+    $displayFilename = !empty($origFilename) ? basename($origFilename) : ('media_' . substr($cleanId, 0, 10) . '.' . $ext);
+    $proxyUrl = '/api/dashboard/media-proxy?id=' . urlencode($mediaId) . '&name=' . urlencode($displayFilename);
+
+    if (empty($metaToken)) return [$proxyUrl, $displayFilename];
+
+    // 1. Lookup temporary URL & file_size from Meta Graph API
+    $ch = curl_init("https://graph.facebook.com/v21.0/{$mediaId}");
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$metaToken}"]);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+    $metaRes = curl_exec($ch);
+    $metaCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($metaCode !== 200) return [$proxyUrl, $displayFilename];
+    $metaData = json_decode($metaRes, true);
+    $mediaDownloadUrl = $metaData['url'] ?? '';
+    $fileSize = (int)($metaData['file_size'] ?? 0);
+    if (!empty($metaData['mime_type']) && empty($origFilename)) {
+        $detectedExt = $extMap[strtolower(explode(';', $metaData['mime_type'])[0])] ?? $ext;
+        if ($detectedExt !== $ext) {
+            $ext = $detectedExt;
+            $displayFilename = 'media_' . substr($cleanId, 0, 10) . '.' . $ext;
+            $proxyUrl = '/api/dashboard/media-proxy?id=' . urlencode($mediaId) . '&name=' . urlencode($displayFilename);
+        }
+    }
+
+    // >15 MB files defer download to streaming media-proxy so Meta webhook never times out
+    if ($fileSize > 15 * 1024 * 1024 || empty($mediaDownloadUrl)) {
+        return [$proxyUrl, $displayFilename];
+    }
+
+    // 2. Stream <=15 MB directly to disk without RAM buffering
+    $uploadDir = __DIR__ . '/uploads';
+    if (!is_dir($uploadDir)) @mkdir($uploadDir, 0755, true);
+    $safeName = 'in_' . $cleanId . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $displayFilename);
+    $localFile = $uploadDir . '/' . $safeName;
+
+    $fp = @fopen($localFile, 'wb');
+    if (!$fp) return [$proxyUrl, $displayFilename];
+
+    $ch2 = curl_init($mediaDownloadUrl);
+    curl_setopt($ch2, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$metaToken}", "User-Agent: printingtask-webhook/1.0"]);
+    curl_setopt($ch2, CURLOPT_FILE, $fp);
+    curl_setopt($ch2, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch2, CURLOPT_TIMEOUT, 20);
+    curl_exec($ch2);
+    $dlCode = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
+    curl_close($ch2);
+    @fclose($fp);
+
+    if ($dlCode === 200 && file_exists($localFile) && filesize($localFile) > 0) {
+        return ['/uploads/' . $safeName, $displayFilename];
+    }
+
+    @unlink($localFile);
+    return [$proxyUrl, $displayFilename];
+}
+
 // ====================================================================
 // 5. ROUTING & REQUEST HANDLING
 // ====================================================================
@@ -502,13 +585,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $aiInputText = $userText;
                     } elseif ($msgType === 'image') {
                         $mediaType = 'image';
-                        $userText = trim($msg['image']['caption'] ?? '📷 [Photo Received]');
+                        $imgObj = $msg['image'] ?? [];
+                        list($mediaUrl, $mediaFilename) = downloadWhatsAppMediaFile($imgObj['id'] ?? '', '', $imgObj['mime_type'] ?? 'image/jpeg', $metaToken);
+                        $userText = trim($imgObj['caption'] ?? '📷 [Photo Received]');
                         $aiInputText = $userText;
                     } elseif ($msgType === 'document') {
                         $mediaType = 'document';
-                        $docName = $msg['document']['filename'] ?? 'File';
-                        $mediaFilename = $docName;
-                        $userText = trim($msg['document']['caption'] ?? "📄 [Document: {$docName}]");
+                        $docObj = $msg['document'] ?? [];
+                        $docName = $docObj['filename'] ?? 'Document.pdf';
+                        list($mediaUrl, $mediaFilename) = downloadWhatsAppMediaFile($docObj['id'] ?? '', $docName, $docObj['mime_type'] ?? 'application/pdf', $metaToken);
+                        $userText = trim($docObj['caption'] ?? "📄 [Document: {$mediaFilename}]");
+                        $aiInputText = $userText;
+                    } elseif ($msgType === 'video') {
+                        $mediaType = 'video';
+                        $vidObj = $msg['video'] ?? [];
+                        list($mediaUrl, $mediaFilename) = downloadWhatsAppMediaFile($vidObj['id'] ?? '', '', $vidObj['mime_type'] ?? 'video/mp4', $metaToken);
+                        $userText = trim($vidObj['caption'] ?? '🎬 [Video Received]');
                         $aiInputText = $userText;
                     } elseif ($msgType === 'audio' || $msgType === 'voice') {
                         $mediaType = 'audio';

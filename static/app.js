@@ -949,30 +949,54 @@ function deleteChatFromMenu() {
                 ` : '';
 
                 let mediaBlock = '';
+                const buildDownloadHref = (u) => u && u.includes('/api/dashboard/media-proxy') ? (u + (u.includes('?') ? '&' : '?') + 'download=1') : u;
                 if (m.media_type === 'image' && m.media_url) {
+                    const imgName = escapeHtml(m.media_filename || 'Image.jpg');
+                    const safeUrl = escapeHtml(m.media_url);
                     mediaBlock = `
-                        <div class="mb-1.5 overflow-hidden rounded-xl border border-slate-200/60 max-w-full sm:max-w-[280px]">
-                            <a href="${m.media_url}" target="_blank" title="Click to view full image">
-                                <img src="${m.media_url}" class="w-full h-auto max-h-64 object-cover hover:opacity-95 transition rounded-xl" loading="lazy" />
+                        <div class="mb-1.5 overflow-hidden rounded-xl border border-slate-200/60 max-w-full sm:max-w-[280px] relative group/img">
+                            <button type="button" onclick="openFilePreviewModal('${safeUrl}', '${imgName}', 'image')" class="block w-full text-left cursor-pointer" title="Click to preview image">
+                                <img src="${safeUrl}" class="w-full h-auto max-h-64 object-cover hover:opacity-95 transition rounded-xl" loading="lazy" />
+                            </button>
+                            <a href="${escapeHtml(buildDownloadHref(m.media_url))}" target="_blank" download="${imgName}" title="Download Image" class="absolute bottom-2 right-2 p-1.5 rounded-lg bg-slate-900/70 text-white hover:bg-emerald-600 text-[10px] shadow">
+                                <i class="fas fa-download"></i>
                             </a>
                         </div>
                     `;
                 } else if (m.media_type === 'document' && m.media_url) {
                     const docName = escapeHtml(m.media_filename || 'Document.pdf');
+                    const safeUrl = escapeHtml(m.media_url);
                     mediaBlock = `
-                        <div class="mb-1.5 p-2.5 bg-white/95 rounded-xl border border-slate-200/80 flex items-center justify-between space-x-3 max-w-full sm:max-w-[280px] shadow-xs">
-                            <div class="flex items-center space-x-2.5 min-w-0">
+                        <div class="mb-1.5 p-2.5 bg-white/95 rounded-xl border border-slate-200/80 flex items-center justify-between space-x-2 max-w-full sm:max-w-[300px] shadow-xs">
+                            <div class="flex items-center space-x-2.5 min-w-0 cursor-pointer" onclick="openFilePreviewModal('${safeUrl}', '${docName}', 'document')">
                                 <div class="w-9 h-9 rounded-lg bg-red-50 text-red-600 flex items-center justify-center font-bold text-sm flex-shrink-0 border border-red-100">
                                     <i class="fas fa-file-pdf"></i>
                                 </div>
                                 <div class="min-w-0">
                                     <p class="text-xs font-bold text-slate-800 truncate">${docName}</p>
-                                    <span class="text-[10px] text-slate-400 font-medium">Document attachment</span>
+                                    <span class="text-[10px] text-slate-400 font-medium">Document • Click to view</span>
                                 </div>
                             </div>
-                            <a href="${m.media_url}" target="_blank" download="${docName}" class="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition" title="Download Document">
-                                <i class="fas fa-download text-xs"></i>
-                            </a>
+                            <div class="flex items-center space-x-1 flex-shrink-0">
+                                <button type="button" onclick="openFilePreviewModal('${safeUrl}', '${docName}', 'document')" class="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg transition" title="Preview Document">
+                                    <i class="fas fa-eye text-xs"></i>
+                                </button>
+                                <a href="${escapeHtml(buildDownloadHref(m.media_url))}" target="_blank" download="${docName}" class="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition" title="Download Document">
+                                    <i class="fas fa-download text-xs"></i>
+                                </a>
+                            </div>
+                        </div>
+                    `;
+                } else if (m.media_type === 'video' && m.media_url) {
+                    const vidName = escapeHtml(m.media_filename || 'Video.mp4');
+                    const safeUrl = escapeHtml(m.media_url);
+                    mediaBlock = `
+                        <div class="mb-1.5 overflow-hidden rounded-xl border border-slate-200/60 max-w-full sm:max-w-[280px] bg-black/5">
+                            <video controls preload="metadata" src="${safeUrl}" class="w-full max-h-60 rounded-t-xl"></video>
+                            <div class="flex items-center justify-between px-2.5 py-1.5 bg-white text-[11px]">
+                                <button type="button" onclick="openFilePreviewModal('${safeUrl}', '${vidName}', 'video')" class="font-bold text-indigo-600 hover:underline"><i class="fas fa-expand mr-1"></i>Preview</button>
+                                <a href="${escapeHtml(buildDownloadHref(m.media_url))}" target="_blank" download="${vidName}" class="font-bold text-emerald-600 hover:underline"><i class="fas fa-download mr-1"></i>Download</a>
+                            </div>
                         </div>
                     `;
                 } else if (m.media_type === 'audio' && m.media_url) {
@@ -1999,6 +2023,10 @@ function deleteChatFromMenu() {
         function closeMediaModal() {
             document.getElementById('media-modal').classList.add('hidden');
             document.getElementById('media-upload-form').reset();
+            const pre = document.getElementById('media-pre-preview');
+            if (pre) { pre.classList.add('hidden'); pre.innerHTML = ''; }
+            const prog = document.getElementById('media-upload-progress');
+            if (prog) prog.classList.add('hidden');
             updateMediaFileInput();
         }
 
@@ -2008,8 +2036,94 @@ function deleteChatFromMenu() {
             if (mediaType === 'image') {
                 fileInput.accept = "image/jpeg,image/png,image/webp";
             } else {
-                fileInput.accept = "application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain";
+                fileInput.accept = ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.cdr,.ai,.psd,.jpg,.jpeg,.png,.webp,.mp4";
             }
+        }
+
+        function previewSelectedUploadFile() {
+            const fileInput = document.getElementById('media-file-input');
+            const pre = document.getElementById('media-pre-preview');
+            if (!fileInput || !pre) return;
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) { pre.classList.add('hidden'); pre.innerHTML = ''; return; }
+
+            const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+            const isImg = (file.type || '').startsWith('image/');
+            let warnNote = '';
+            if (file.size > 100 * 1024 * 1024) {
+                warnNote = `<p class="text-[11px] font-bold text-red-600 mt-1">⚠️ File is ${sizeMB} MB. Meta WhatsApp caps documents at 100 MB.</p>`;
+            } else if (isImg && file.size > 4.8 * 1024 * 1024) {
+                warnNote = `<p class="text-[11px] font-bold text-amber-700 mt-1">ℹ️ High-res image (${sizeMB} MB &gt; 5 MB) will be auto-sent as an uncompressed Document so full print quality is preserved.</p>`;
+            }
+
+            if (isImg && file.size < 25 * 1024 * 1024) {
+                const objUrl = URL.createObjectURL(file);
+                pre.innerHTML = `
+                    <div class="flex items-center space-x-3">
+                        <img src="${objUrl}" class="w-12 h-12 rounded-lg object-cover border border-slate-200 flex-shrink-0" />
+                        <div class="min-w-0 flex-1">
+                            <p class="text-xs font-bold text-slate-800 truncate">${escapeHtml(file.name)}</p>
+                            <p class="text-[11px] text-slate-500">${sizeMB} MB</p>
+                            ${warnNote}
+                        </div>
+                    </div>`;
+            } else {
+                pre.innerHTML = `
+                    <div class="flex items-center space-x-3">
+                        <div class="w-10 h-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0 border border-red-100"><i class="fas fa-file-alt"></i></div>
+                        <div class="min-w-0 flex-1">
+                            <p class="text-xs font-bold text-slate-800 truncate">${escapeHtml(file.name)}</p>
+                            <p class="text-[11px] text-slate-500">${sizeMB} MB</p>
+                            ${warnNote}
+                        </div>
+                    </div>`;
+            }
+            pre.classList.remove('hidden');
+        }
+
+        function openFilePreviewModal(url, filename, mediaType) {
+            const modal = document.getElementById('file-preview-modal');
+            const titleEl = document.getElementById('preview-modal-filename');
+            const bodyEl = document.getElementById('preview-modal-body');
+            const openLink = document.getElementById('preview-modal-open-link');
+            const dlLink = document.getElementById('preview-modal-download-link');
+            if (!modal || !bodyEl) return;
+
+            const safeName = filename || 'File Preview';
+            const dlUrl = url && url.includes('/api/dashboard/media-proxy') ? (url + (url.includes('?') ? '&' : '?') + 'download=1') : url;
+            if (titleEl) titleEl.textContent = safeName;
+            if (openLink) openLink.href = url;
+            if (dlLink) { dlLink.href = dlUrl; dlLink.setAttribute('download', safeName); }
+
+            const lower = (safeName + ' ' + url).toLowerCase();
+            if (mediaType === 'image' || /\.(jpg|jpeg|png|webp|gif)(\?|&|$)/i.test(lower)) {
+                bodyEl.innerHTML = `<img src="${escapeHtml(url)}" class="max-w-full max-h-full object-contain rounded-xl shadow" />`;
+            } else if (mediaType === 'video' || /\.(mp4|mov|webm)(\?|&|$)/i.test(lower)) {
+                bodyEl.innerHTML = `<video controls autoplay src="${escapeHtml(url)}" class="max-w-full max-h-full rounded-xl shadow"></video>`;
+            } else if (/\.pdf(\?|&|$)/i.test(lower) || /\.txt(\?|&|$)/i.test(lower) || mediaType === 'document') {
+                if (/\.(cdr|ai|psd|zip|rar|xlsx|xls|doc|docx)(\?|&|$)/i.test(lower)) {
+                    bodyEl.innerHTML = `
+                        <div class="bg-white p-6 rounded-2xl border border-slate-200 text-center space-y-3 max-w-md shadow-sm">
+                            <div class="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-2xl mx-auto"><i class="fas fa-file-archive"></i></div>
+                            <h4 class="font-extrabold text-sm text-slate-900 break-all">${escapeHtml(safeName)}</h4>
+                            <p class="text-xs text-slate-500">This print/archive format cannot be rendered directly inside a browser tab. Click below to download it cleanly.</p>
+                            <a href="${escapeHtml(dlUrl)}" download="${escapeHtml(safeName)}" class="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"><i class="fas fa-download"></i><span>Download File</span></a>
+                        </div>`;
+                } else {
+                    bodyEl.innerHTML = `<iframe src="${escapeHtml(url)}" class="w-full h-full rounded-xl border-0 bg-white"></iframe>`;
+                }
+            } else {
+                bodyEl.innerHTML = `<iframe src="${escapeHtml(url)}" class="w-full h-full rounded-xl border-0 bg-white"></iframe>`;
+            }
+
+            modal.classList.remove('hidden');
+        }
+
+        function closeFilePreviewModal() {
+            const modal = document.getElementById('file-preview-modal');
+            const bodyEl = document.getElementById('preview-modal-body');
+            if (bodyEl) bodyEl.innerHTML = '';
+            if (modal) modal.classList.add('hidden');
         }
 
         async function submitMediaUpload(e) {
@@ -2022,14 +2136,24 @@ function deleteChatFromMenu() {
                 alert("Please select a file to send.");
                 return;
             }
+            if (file.size > 100 * 1024 * 1024) {
+                alert("Meta WhatsApp limits file attachments to a maximum of 100 MB.");
+                return;
+            }
 
             const mediaType = document.querySelector('input[name="modal_media_type"]:checked').value;
             const caption = document.getElementById('media-caption-input').value.trim();
             const sendViaMeta = document.getElementById('media-send-meta').checked;
             const btn = document.getElementById('media-submit-btn');
+            const progWrap = document.getElementById('media-upload-progress');
+            const progBar = document.getElementById('media-progress-bar');
+            const progText = document.getElementById('media-progress-text');
 
             btn.disabled = true;
             btn.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> Uploading & Sending...`;
+            if (progWrap) progWrap.classList.remove('hidden');
+            if (progBar) progBar.style.width = '0%';
+            if (progText) progText.textContent = 'Starting upload...';
 
             try {
                 const formData = new FormData();
@@ -2039,22 +2163,39 @@ function deleteChatFromMenu() {
                 formData.append('send_via_meta', sendViaMeta);
                 formData.append('file', file);
 
-                const res = await fetch('/api/dashboard/send-media', {
-                    method: 'POST',
-                    body: formData
+                const result = await new Promise((resolve, reject) => {
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('POST', '/api/dashboard/send-media', true);
+                    xhr.timeout = 300000; // 5 minutes for >10MB uploads
+                    xhr.upload.onprogress = (ev) => {
+                        if (ev.lengthComputable) {
+                            const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+                            const loadedMB = (ev.loaded / (1024 * 1024)).toFixed(1);
+                            const totalMB = (ev.total / (1024 * 1024)).toFixed(1);
+                            if (progBar) progBar.style.width = pct + '%';
+                            if (progText) progText.textContent = pct < 99 ? `Uploading: ${pct}% (${loadedMB} / ${totalMB} MB)` : `Sending to Meta WhatsApp...`;
+                        }
+                    };
+                    xhr.onload = () => {
+                        let parsed = {};
+                        try { parsed = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+                        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: parsed });
+                    };
+                    xhr.onerror = () => reject(new Error('Network connection failed during upload.'));
+                    xhr.ontimeout = () => reject(new Error('Upload timed out after 5 minutes.'));
+                    xhr.send(formData);
                 });
 
-                if (res.ok) {
-                    const data = await res.json().catch(() => ({}));
+                if (result.ok) {
+                    if (progBar) progBar.style.width = '100%';
                     closeMediaModal();
-                    if (sendViaMeta && data.meta_sent === false) {
-                        const rawResp = typeof data.api_response === 'string' ? data.api_response : JSON.stringify(data.api_response || '');
+                    if (sendViaMeta && result.data.meta_sent === false) {
+                        const rawResp = typeof result.data.api_response === 'string' ? result.data.api_response : JSON.stringify(result.data.api_response || '');
                         alert("⚠️ File saved in chat, but Meta could not send it on WhatsApp:\n" + rawResp.slice(0, 260));
                     }
                     await fetchData(true);
                 } else {
-                    const err = await res.json();
-                    alert("Failed to send attachment: " + (err.error || 'Server error'));
+                    alert("Failed to send attachment (" + result.status + "): " + (result.data.error || 'Server upload limit or timeout error'));
                 }
             } catch (err) {
                 alert("Upload error: " + err.message);
