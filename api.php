@@ -306,6 +306,73 @@ function sendMetaWhatsAppTemplate($recipient, $templateName, $languageCode, $bod
     return [($httpCode >= 200 && $httpCode < 300), $response];
 }
 
+// 4C. Upload & Send Actual Document / Image File via Meta WhatsApp Cloud API
+function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $caption, $mimeType, $token, $phoneId) {
+    if (empty($token) || empty($phoneId) || empty($filePath) || !file_exists($filePath)) {
+        return [false, "Missing Token, Phone ID, or uploaded file"];
+    }
+
+    // 1. Upload binary file to Meta /{phone_id}/media
+    $uploadUrl = "https://graph.facebook.com/v21.0/{$phoneId}/media";
+    $cfile = new CURLFile($filePath, $mimeType ?: 'application/octet-stream', $filename);
+    $ch = curl_init($uploadUrl);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$token}"]);
+    curl_setopt($ch, CURLOPT_POST, 1);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, [
+        "messaging_product" => "whatsapp",
+        "file" => $cfile
+    ]);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+    $upRes = curl_exec($ch);
+    $upCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $upErr = curl_error($ch);
+    curl_close($ch);
+
+    $upDecoded = json_decode($upRes, true);
+    $mediaId = $upDecoded['id'] ?? '';
+    if ($upCode < 200 || $upCode >= 300 || empty($mediaId)) {
+        return [false, "Media upload failed ({$upCode}): " . ($upRes ?: $upErr)];
+    }
+
+    // 2. Send the uploaded Media ID as document or image
+    $cleanTo = preg_replace('/[^0-9]/', '', $recipient);
+    $msgUrl = "https://graph.facebook.com/v21.0/{$phoneId}/messages";
+    $typeKey = in_array($mediaType, ['image', 'document', 'audio', 'video']) ? $mediaType : 'document';
+
+    $mediaPayload = ["id" => $mediaId];
+    if ($typeKey === 'document') {
+        $mediaPayload["filename"] = $filename ?: "document.pdf";
+    }
+    if (!empty($caption) && in_array($typeKey, ['image', 'document', 'video'])) {
+        $mediaPayload["caption"] = $caption;
+    }
+
+    $payload = json_encode([
+        "messaging_product" => "whatsapp",
+        "recipient_type" => "individual",
+        "to" => $cleanTo,
+        "type" => $typeKey,
+        $typeKey => $mediaPayload
+    ]);
+
+    $ch2 = curl_init($msgUrl);
+    curl_setopt($ch2, CURLOPT_HTTPHEADER, [
+        "Authorization: Bearer {$token}",
+        "Content-Type: application/json"
+    ]);
+    curl_setopt($ch2, CURLOPT_POST, 1);
+    curl_setopt($ch2, CURLOPT_POSTFIELDS, $payload);
+    curl_setopt($ch2, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch2, CURLOPT_TIMEOUT, 15);
+    $msgRes = curl_exec($ch2);
+    $msgCode = curl_getinfo($ch2, CURLINFO_HTTP_CODE);
+    $msgErr = curl_error($ch2);
+    curl_close($ch2);
+
+    return [($msgCode >= 200 && $msgCode < 300), $msgRes ?: $msgErr];
+}
+
 $db = getDb($dbPath);
 $uri = $_SERVER['REQUEST_URI'] ?? '';
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -644,6 +711,8 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
 
     $savedFilename = '';
     $savedUrl = '';
+    $savedFilePath = '';
+    $savedMime = '';
 
     if (isset($_FILES['file']) && $_FILES['file']['error'] === UPLOAD_ERR_OK) {
         $uploadDir = __DIR__ . '/uploads';
@@ -652,11 +721,26 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
         $origName = basename($_FILES['file']['name']);
         $safeName = time() . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $origName);
         $target = $uploadDir . '/' . $safeName;
+        $savedMime = $_FILES['file']['type'] ?? '';
 
         if (move_uploaded_file($_FILES['file']['tmp_name'], $target)) {
             $savedFilename = $origName;
             $savedUrl = '/uploads/' . $safeName;
+            $savedFilePath = $target;
+
+            // Auto-detect document vs image by extension/mime
+            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            if (in_array($ext, ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'cdr', 'ai', 'psd'])) {
+                $mediaType = 'document';
+                if ($ext === 'pdf' && empty($savedMime)) $savedMime = 'application/pdf';
+            } elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'webp'])) {
+                $mediaType = 'image';
+            }
         }
+    } elseif (isset($_FILES['file']) && $_FILES['file']['error'] !== UPLOAD_ERR_NO_FILE) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "File upload failed (PHP error code " . $_FILES['file']['error'] . ")"]);
+        exit;
     }
 
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
@@ -665,9 +749,15 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
     $apiResponse = '';
 
     if ($sendViaMeta && $metaToken && $phoneId) {
-        // Send caption via Meta as WhatsApp message
-        $sendText = $caption ?: ("Sent attachment: " . ($savedFilename ?: "file"));
-        list($metaSuccess, $apiResponse) = sendMetaWhatsAppMessage($phone, $sendText, $metaToken, $phoneId);
+        if (!empty($savedFilePath) && file_exists($savedFilePath)) {
+            list($metaSuccess, $apiResponse) = sendMetaWhatsAppMedia($phone, $savedFilePath, $savedFilename, $mediaType, $caption, $savedMime, $metaToken, $phoneId);
+        } else {
+            $sendText = $caption ?: "Sent attachment";
+            list($metaSuccess, $apiResponse) = sendMetaWhatsAppMessage($phone, $sendText, $metaToken, $phoneId);
+        }
+    } elseif (!$sendViaMeta) {
+        $metaSuccess = true;
+        $apiResponse = 'Saved locally (Meta forwarding disabled)';
     }
 
     if ($db) {
@@ -679,7 +769,14 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
         $stmt->execute([$phone, $caption ?: "Attachment: {$savedFilename}", $status, $mediaType, $savedUrl, $savedFilename, $apiResponse]);
     }
 
-    echo json_encode(["success" => true, "media_url" => $savedUrl, "filename" => $savedFilename]);
+    echo json_encode([
+        "success" => true,
+        "meta_sent" => $metaSuccess,
+        "media_type" => $mediaType,
+        "media_url" => $savedUrl,
+        "filename" => $savedFilename,
+        "api_response" => $apiResponse
+    ]);
     exit;
 }
 

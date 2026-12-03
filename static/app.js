@@ -2046,7 +2046,12 @@ function deleteChatFromMenu() {
                 });
 
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
                     closeMediaModal();
+                    if (sendViaMeta && data.meta_sent === false) {
+                        const rawResp = typeof data.api_response === 'string' ? data.api_response : JSON.stringify(data.api_response || '');
+                        alert("⚠️ File saved in chat, but Meta could not send it on WhatsApp:\n" + rawResp.slice(0, 260));
+                    }
                     await fetchData(true);
                 } else {
                     const err = await res.json();
