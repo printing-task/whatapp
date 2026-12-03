@@ -390,7 +390,13 @@ if (strpos($uri, '/api/dashboard/stats') !== false) {
     $activeChats = (int)$db->query("SELECT COUNT(DISTINCT phone_number) FROM messages")->fetchColumn();
 
     $nowTs = time();
-    $activeWindows = (int)$db->query("SELECT COUNT(*) FROM meta_conversations WHERE expiration_timestamp > {$nowTs}")->fetchColumn();
+    $activeWindows = (int)$db->query("
+        SELECT COUNT(DISTINCT REPLACE(phone_number, '+', '')) FROM (
+            SELECT phone_number FROM meta_conversations WHERE expiration_timestamp > {$nowTs}
+            UNION
+            SELECT phone_number FROM messages WHERE direction = 'inbound' AND COALESCE(channel, 'meta_whatsapp') != 'simulator' AND (strftime('%s', 'now') - strftime('%s', created_at)) < 86400
+        )
+    ")->fetchColumn();
 
     echo json_encode([
         "total_messages" => $total,
@@ -470,18 +476,18 @@ if (strpos($uri, '/api/dashboard/conversations') !== false) {
         $secondsLeft = max(0, $expTs - $nowTs);
         $isFreeActive = $secondsLeft > 0;
 
-        // Fallback: check last inbound time
-        if (!$isFreeActive) {
-            $inStmt = $db->prepare("SELECT created_at FROM messages WHERE (phone_number = ? OR REPLACE(phone_number, '+', '') = REPLACE(?, '+', '')) AND direction = 'inbound' ORDER BY id DESC LIMIT 1");
-            $inStmt->execute([$r['phone_number'], $r['phone_number']]);
-            $lastIn = $inStmt->fetchColumn();
-            if ($lastIn) {
-                $lastInTs = strtotime($lastIn);
-                $diff = $nowTs - $lastInTs;
-                if ($diff < 86400 && $diff >= 0) {
-                    $secondsLeft = 86400 - $diff;
-                    $isFreeActive = true;
+        // Always verify against latest real inbound message (SQLite CURRENT_TIMESTAMP is UTC)
+        $inStmt = $db->prepare("SELECT strftime('%s', created_at) as in_ts FROM messages WHERE REPLACE(phone_number, '+', '') = ? AND direction = 'inbound' AND COALESCE(channel, 'meta_whatsapp') != 'simulator' ORDER BY id DESC LIMIT 1");
+        $inStmt->execute([$normPhone]);
+        $lastInTs = (int)($inStmt->fetchColumn() ?: 0);
+        if ($lastInTs > 0) {
+            $diff = $nowTs - $lastInTs;
+            if ($diff >= 0 && $diff < 86400) {
+                $inboundLeft = 86400 - $diff;
+                if ($inboundLeft > $secondsLeft) {
+                    $secondsLeft = $inboundLeft;
                 }
+                $isFreeActive = true;
             }
         }
 

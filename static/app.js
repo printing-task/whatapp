@@ -728,8 +728,7 @@ function deleteChatFromMenu() {
                             <div class="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px]">
                                 ${isFreeActive ? `
                                     <span class="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold border border-emerald-300">
-                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                                        <span>Free Window (${formatFreeWindowCountdown(freeSeconds)})</span>
+                                        <span>🟢 Free Window (${formatFreeWindowCountdown(freeSeconds)})</span>
                                     </span>
                                     <span class="text-[9px] font-extrabold text-emerald-600 uppercase tracking-wider">₹0 Free Promo</span>
                                 ` : `
