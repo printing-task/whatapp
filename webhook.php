@@ -409,16 +409,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
-                // Process Message Delivery / Failure Statuses (sent, delivered, read, failed)
+                // Process Message Delivery / Failure Statuses (sent, delivered, read, failed) & Meta 24h Conversation Metadata
                 foreach ($val['statuses'] ?? [] as $stObj) {
                     $wamid = $stObj['id'] ?? '';
                     $stVal = strtolower($stObj['status'] ?? '');
                     if ($db && !empty($wamid) && !empty($stVal)) {
-                        $errTitle = $stObj['errors'][0]['title'] ?? '';
                         $errCode = $stObj['errors'][0]['code'] ?? '';
                         $finalSt = ($stVal === 'failed' && $errCode) ? "failed ({$errCode})" : $stVal;
                         $uStmt = $db->prepare("UPDATE messages SET status = ?, raw_payload = ? WHERE raw_payload LIKE ?");
                         $uStmt->execute([$finalSt, json_encode($stObj), '%' . $wamid . '%']);
+                    }
+
+                    // Store Meta's exact 24h conversation expiration_timestamp & pricing metadata
+                    $recipientId = preg_replace('/[^0-9]/', '', $stObj['recipient_id'] ?? '');
+                    $conv = $stObj['conversation'] ?? [];
+                    $pricing = $stObj['pricing'] ?? [];
+                    if ($db && !empty($recipientId) && !empty($conv)) {
+                        $metaConvId = $conv['id'] ?? '';
+                        $expTs = isset($conv['expiration_timestamp']) ? (int)$conv['expiration_timestamp'] : null;
+                        $originType = $conv['origin']['type'] ?? ($pricing['category'] ?? 'service');
+                        $pricingCat = $pricing['category'] ?? $originType;
+                        $isBillable = !empty($pricing['billable']) ? 1 : 0;
+
+                        if ($expTs) {
+                            $mcStmt = $db->prepare("
+                                INSERT INTO meta_conversations (phone_number, meta_conversation_id, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
+                                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                                ON CONFLICT(phone_number) DO UPDATE SET
+                                    meta_conversation_id = COALESCE(NULLIF(excluded.meta_conversation_id, ''), meta_conversations.meta_conversation_id),
+                                    origin_type = excluded.origin_type,
+                                    pricing_category = excluded.pricing_category,
+                                    is_billable = excluded.is_billable,
+                                    expiration_timestamp = excluded.expiration_timestamp,
+                                    updated_at = CURRENT_TIMESTAMP
+                            ");
+                            $mcStmt->execute([$recipientId, $metaConvId, $originType, $pricingCat, $isBillable, $expTs]);
+                        }
                     }
                 }
 
