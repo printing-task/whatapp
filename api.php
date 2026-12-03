@@ -567,7 +567,7 @@ if (strpos($uri, '/api/dashboard/clear') !== false) {
 }
 
 // Route 5: Send Manual Reply or Simulate Customer Message (/api/dashboard/send)
-if (strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboard/send-reply') !== false) {
+if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboard/send-reply') !== false) && strpos($uri, '/api/dashboard/send-media') === false) {
     $body = getJsonInput();
 
     // Accept phone, recipient, phone_number, or to
