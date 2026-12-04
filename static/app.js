@@ -5522,6 +5522,8 @@ function deleteChatFromMenu() {
         }
 
         function openCreateOrderModal(phone = '', custName = '') {
+            const now = new Date();
+            const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
             document.getElementById('ord-phone').value = phone || currentPhone || '';
             document.getElementById('ord-cust-name').value = custName || currentContactName || '';
             document.getElementById('ord-title').value = '';
@@ -5529,6 +5531,11 @@ function deleteChatFromMenu() {
             document.getElementById('ord-size').value = '';
             document.getElementById('ord-est').value = '0';
             document.getElementById('ord-reqs').value = '';
+            const dueEl = document.getElementById('ord-due');
+            if (dueEl) {
+                dueEl.value = localToday;
+                dueEl.min = localToday;
+            }
             document.getElementById('ord-approve-now').checked = false;
             document.getElementById('order-create-modal')?.classList.remove('hidden');
         }

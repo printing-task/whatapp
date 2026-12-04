@@ -623,6 +623,15 @@ function wfCreateOrder($db, array $data, array $actorUser, array $env) {
         ? (int)$data['assigned_sales_id']
         : ((int)$actorUser['id']);
 
+    $dueDate = trim((string)($data['due_date'] ?? ''));
+    if ($dueDate === '') {
+        try {
+            $dueDate = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
+        } catch (Exception $e) {
+            $dueDate = gmdate('Y-m-d');
+        }
+    }
+
     $orderCode = wfGenerateOrderCode($db);
     $stmt = $db->prepare("
         INSERT INTO orders (
@@ -642,7 +651,7 @@ function wfCreateOrder($db, array $data, array $actorUser, array $env) {
         trim($data['size_specs'] ?? ''),
         (float)($data['estimated_amount'] ?? 0),
         trim($data['priority'] ?? 'normal') ?: 'normal',
-        trim($data['due_date'] ?? ''),
+        $dueDate,
         $salesId,
         (int)$actorUser['id']
     ]);
