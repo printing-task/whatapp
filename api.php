@@ -164,6 +164,162 @@ function sendMetaWhatsAppTemplate($recipient, $templateName, $languageCode, $bod
     return [($httpCode >= 200 && $httpCode < 300), $response];
 }
 
+function getMetaSupportedDocMime($ext) {
+    $map = [
+        'pdf' => 'application/pdf',
+        'txt' => 'text/plain',
+        'doc' => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls' => 'application/vnd.ms-excel',
+        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'ppt' => 'application/vnd.ms-powerpoint',
+        'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    ];
+    $k = strtolower(trim((string)$ext));
+    return $map[$k] ?? null;
+}
+
+function wrapImageAsLosslessPdf($srcImagePath, $destPdfPath, $ext = '') {
+    if (empty($srcImagePath) || !file_exists($srcImagePath)) {
+        return [false, 'Source image not found.'];
+    }
+    $info = @getimagesize($srcImagePath);
+    if (!$info || empty($info[0]) || empty($info[1])) {
+        return [false, 'Invalid or unreadable image file.'];
+    }
+
+    $extLower = strtolower(trim((string)$ext ?: pathinfo($srcImagePath, PATHINFO_EXTENSION)));
+    $imgType = (int)($info[2] ?? 0);
+    $isJpeg = ($imgType === IMAGETYPE_JPEG || in_array($extLower, ['jpg', 'jpeg'], true));
+    $jpegSourcePath = $srcImagePath;
+    $tempJpeg = '';
+    $pdfRotate = 0;
+
+    if ($isJpeg) {
+        if (function_exists('exif_read_data')) {
+            $exif = @exif_read_data($srcImagePath);
+            $orient = is_array($exif) ? (int)($exif['Orientation'] ?? 1) : 1;
+            if ($orient === 3) $pdfRotate = 180;
+            elseif ($orient === 6) $pdfRotate = 90;
+            elseif ($orient === 8) $pdfRotate = 270;
+        }
+    } else {
+        if (!function_exists('imagecreatetruecolor') || !function_exists('imagejpeg')) {
+            return [false, 'Server GD extension unavailable for non-JPEG HD PDF wrapping.'];
+        }
+        $im = null;
+        if (($imgType === IMAGETYPE_PNG || $extLower === 'png') && function_exists('imagecreatefrompng')) {
+            $im = @imagecreatefrompng($srcImagePath);
+        } elseif (($imgType === IMAGETYPE_WEBP || $extLower === 'webp') && function_exists('imagecreatefromwebp')) {
+            $im = @imagecreatefromwebp($srcImagePath);
+        } elseif (($imgType === IMAGETYPE_GIF || $extLower === 'gif') && function_exists('imagecreatefromgif')) {
+            $im = @imagecreatefromgif($srcImagePath);
+        } elseif (function_exists('imagecreatefromstring')) {
+            $rawImg = @file_get_contents($srcImagePath);
+            if ($rawImg !== false) $im = @imagecreatefromstring($rawImg);
+        }
+        if (!$im) {
+            return [false, 'Could not decode image for HD PDF wrapping.'];
+        }
+        $w = imagesx($im);
+        $h = imagesy($im);
+        $canvas = imagecreatetruecolor($w, $h);
+        $white = imagecolorallocate($canvas, 255, 255, 255);
+        imagefill($canvas, 0, 0, $white);
+        imagecopy($canvas, $im, 0, 0, 0, 0, $w, $h);
+        imagedestroy($im);
+
+        $tempJpeg = $destPdfPath . '.tmp.jpg';
+        if (!@imagejpeg($canvas, $tempJpeg, 95)) {
+            imagedestroy($canvas);
+            return [false, 'Failed to encode temporary high-res image stream.'];
+        }
+        imagedestroy($canvas);
+        $jpegSourcePath = $tempJpeg;
+        $info = @getimagesize($jpegSourcePath) ?: $info;
+    }
+
+    $imgW = (int)$info[0];
+    $imgH = (int)$info[1];
+    $channels = (int)($info['channels'] ?? 3);
+    $bpc = (int)($info['bits'] ?? 8);
+    if ($bpc <= 0) $bpc = 8;
+
+    $colorSpace = '/DeviceRGB';
+    $decodeStr = '';
+    if ($channels === 1) {
+        $colorSpace = '/DeviceGray';
+    } elseif ($channels === 4) {
+        $colorSpace = '/DeviceCMYK';
+        $decodeStr = ' /Decode [1 0 1 0 1 0 1 0]';
+    }
+
+    $jpegLen = @filesize($jpegSourcePath);
+    if (!$jpegLen || $jpegLen <= 0) {
+        if ($tempJpeg && file_exists($tempJpeg)) @unlink($tempJpeg);
+        return [false, 'Image stream size is invalid.'];
+    }
+
+    // Scale page geometry to <= 1440 pt max side while embedding 100% full-res pixel XObject
+    $maxPt = 1440.0;
+    $scale = min(1.0, $maxPt / max($imgW, $imgH));
+    $wStr = sprintf('%.2F', max(1.0, $imgW * $scale));
+    $hStr = sprintf('%.2F', max(1.0, $imgH * $scale));
+    $rotStr = $pdfRotate > 0 ? " /Rotate {$pdfRotate}" : '';
+    $contentStream = "q\n{$wStr} 0 0 {$hStr} 0 0 cm\n/Im0 Do\nQ\n";
+    $streamLen = strlen($contentStream);
+
+    $fp = @fopen($destPdfPath, 'wb');
+    if (!$fp) {
+        if ($tempJpeg && file_exists($tempJpeg)) @unlink($tempJpeg);
+        return [false, 'Cannot write HD PDF output file.'];
+    }
+
+    $written = 0;
+    $offsets = [];
+    $written += fwrite($fp, "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+
+    $offsets[1] = $written;
+    $written += fwrite($fp, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+    $offsets[2] = $written;
+    $written += fwrite($fp, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+    $offsets[3] = $written;
+    $written += fwrite($fp, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {$wStr} {$hStr}]{$rotStr} /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n");
+
+    $offsets[4] = $written;
+    $written += fwrite($fp, "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {$imgW} /Height {$imgH} /ColorSpace {$colorSpace}{$decodeStr} /BitsPerComponent {$bpc} /Filter /DCTDecode /Length {$jpegLen} >>\nstream\n");
+    $inFp = @fopen($jpegSourcePath, 'rb');
+    if (!$inFp) {
+        fclose($fp);
+        @unlink($destPdfPath);
+        if ($tempJpeg && file_exists($tempJpeg)) @unlink($tempJpeg);
+        return [false, 'Cannot read JPEG stream for HD PDF.'];
+    }
+    while (!feof($inFp)) {
+        $chunk = fread($inFp, 65536);
+        if ($chunk === false) break;
+        if ($chunk !== '') $written += fwrite($fp, $chunk);
+    }
+    fclose($inFp);
+    $written += fwrite($fp, "\nendstream\nendobj\n");
+
+    $offsets[5] = $written;
+    $written += fwrite($fp, "5 0 obj\n<< /Length {$streamLen} >>\nstream\n{$contentStream}endstream\nendobj\n");
+
+    $xrefPos = $written;
+    fwrite($fp, "xref\n0 6\n0000000000 65535 f \n");
+    for ($i = 1; $i <= 5; $i++) {
+        fwrite($fp, sprintf("%010d 00000 n \n", $offsets[$i]));
+    }
+    fwrite($fp, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{$xrefPos}\n%%EOF\n");
+    fclose($fp);
+
+    if ($tempJpeg && file_exists($tempJpeg)) @unlink($tempJpeg);
+    return [true, $destPdfPath];
+}
+
 // 4C. Upload & Send Actual Document / Image File via Meta WhatsApp Cloud API
 function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $caption, $mimeType, $token, $phoneId) {
     if (empty($token) || empty($phoneId) || empty($filePath) || !file_exists($filePath)) {
@@ -171,14 +327,20 @@ function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $ca
     }
     @set_time_limit(300);
 
+    $uploadMime = trim((string)$mimeType) ?: 'application/octet-stream';
+    if ($mediaType === 'document' && strtolower(pathinfo($filename, PATHINFO_EXTENSION)) === 'pdf') {
+        $uploadMime = 'application/pdf';
+    }
+
     // 1. Upload binary file to Meta /{phone_id}/media
     $uploadUrl = "https://graph.facebook.com/v21.0/{$phoneId}/media";
-    $cfile = new CURLFile($filePath, $mimeType ?: 'application/octet-stream', $filename);
+    $cfile = new CURLFile($filePath, $uploadMime, $filename);
     $ch = curl_init($uploadUrl);
     curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer {$token}"]);
     curl_setopt($ch, CURLOPT_POST, 1);
     curl_setopt($ch, CURLOPT_POSTFIELDS, [
         "messaging_product" => "whatsapp",
+        "type" => $uploadMime,
         "file" => $cfile
     ]);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -196,6 +358,7 @@ function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $ca
 
     // 2. Send the uploaded Media ID as document, image, audio, or video
     $cleanTo = preg_replace('/[^0-9]/', '', $recipient);
+    if (strlen($cleanTo) === 10) $cleanTo = '91' . $cleanTo;
     $msgUrl = "https://graph.facebook.com/v21.0/{$phoneId}/messages";
     $typeKey = in_array($mediaType, ['image', 'document', 'audio', 'video']) ? $mediaType : 'document';
 
@@ -822,8 +985,10 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
 
     $phone = trim($_POST['phone'] ?? '');
     $caption = trim($_POST['caption'] ?? '');
-    $mediaType = trim($_POST['media_type'] ?? 'image');
+    $requestedType = trim($_POST['media_type'] ?? 'image');
+    $mediaType = $requestedType;
     $sendViaMeta = isset($_POST['send_via_meta']) ? filter_var($_POST['send_via_meta'], FILTER_VALIDATE_BOOLEAN) : true;
+    $sendAsHdPdf = isset($_POST['send_as_hd_pdf']) ? filter_var($_POST['send_as_hd_pdf'], FILTER_VALIDATE_BOOLEAN) : false;
 
     if (empty($phone)) {
         http_response_code(400);
@@ -843,42 +1008,83 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
     $savedMime = '';
     $fileSize = 0;
     $autoConvertedDoc = false;
+    $autoWrappedPdf = false;
+    $hdPdfUrl = '';
+    $fallbackLinkSent = false;
+
+    $metaUploadPath = '';
+    $metaUploadName = '';
+    $metaUploadMime = '';
+    $metaSendType = $mediaType;
+    $isUnsupportedRawPrint = false;
 
     if (isset($_FILES['file']) && $_FILES['file']['error'] === UPLOAD_ERR_OK) {
         $uploadDir = __DIR__ . '/uploads';
         if (!is_dir($uploadDir)) @mkdir($uploadDir, 0755, true);
 
         $origName = basename($_FILES['file']['name']);
-        $safeName = time() . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $origName);
-        $target = $uploadDir . '/' . $safeName;
+        $safeBase = preg_replace('/[^a-zA-Z0-9._-]/', '', $origName);
+        if ($safeBase === '') $safeBase = 'file.bin';
+        $stamp = time();
+        $target = $uploadDir . '/' . $stamp . '_' . $safeBase;
         $savedMime = $_FILES['file']['type'] ?? '';
 
         if (move_uploaded_file($_FILES['file']['tmp_name'], $target)) {
             $savedFilename = $origName;
-            $savedUrl = '/uploads/' . $safeName;
+            $savedUrl = '/uploads/' . $stamp . '_' . $safeBase;
             $savedFilePath = $target;
             $fileSize = @filesize($target) ?: 0;
 
-            // Auto-detect document / image / video by extension & enforce Meta size caps
+            $metaUploadPath = $savedFilePath;
+            $metaUploadName = $savedFilename;
+            $metaUploadMime = $savedMime;
+
             $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-            if (in_array($ext, ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip', 'cdr', 'ai', 'psd'])) {
+            $docMime = getMetaSupportedDocMime($ext);
+
+            if ($docMime !== null) {
                 $mediaType = 'document';
-                if ($ext === 'pdf' && empty($savedMime)) $savedMime = 'application/pdf';
-            } elseif (in_array($ext, ['mp4', '3gp', 'mov'])) {
+                $metaSendType = 'document';
+                $metaUploadMime = $docMime;
+            } elseif (in_array($ext, ['cdr', 'ai', 'psd', 'zip', 'rar', 'tif', 'tiff', 'svg'], true)) {
+                $mediaType = 'document';
+                $metaSendType = 'document';
+                $isUnsupportedRawPrint = true;
+            } elseif (in_array($ext, ['mp4', '3gp', 'mov'], true)) {
                 if ($fileSize > 15.5 * 1024 * 1024) {
                     $mediaType = 'document';
+                    $metaSendType = 'document';
+                    $isUnsupportedRawPrint = true;
                     $autoConvertedDoc = true;
                 } else {
                     $mediaType = 'video';
+                    $metaSendType = 'video';
                 }
-            } elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'webp'])) {
+            } elseif (in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
+                // Keep CRM DB display as 'image' so chat thumbnail renders cleanly
                 $mediaType = 'image';
-            }
-
-            // Meta caps type=image at 5 MB; auto-send >4.8 MB images as uncompressed Document (up to 100 MB)
-            if ($mediaType === 'image' && $fileSize > 4800000) {
-                $mediaType = 'document';
-                $autoConvertedDoc = true;
+                $needsHdPdf = $sendAsHdPdf || ($fileSize > 4800000) || ($requestedType === 'document');
+                if ($needsHdPdf) {
+                    $pdfBase = preg_replace('/[^a-zA-Z0-9._-]/', '', pathinfo($origName, PATHINFO_FILENAME)) ?: 'design_proof';
+                    $pdfDisplayName = pathinfo($origName, PATHINFO_FILENAME) . '_HD.pdf';
+                    $pdfDiskName = $stamp . '_hd_' . $pdfBase . '.pdf';
+                    $pdfPath = $uploadDir . '/' . $pdfDiskName;
+                    list($wrapOk, $wrapOut) = wrapImageAsLosslessPdf($savedFilePath, $pdfPath, $ext);
+                    if ($wrapOk && file_exists($pdfPath)) {
+                        $metaUploadPath = $pdfPath;
+                        $metaUploadName = $pdfDisplayName;
+                        $metaUploadMime = 'application/pdf';
+                        $metaSendType = 'document';
+                        $hdPdfUrl = '/uploads/' . $pdfDiskName;
+                        $autoConvertedDoc = true;
+                        $autoWrappedPdf = true;
+                    } else {
+                        // Graceful link fallback if image > 5MB and GD wasn't available for PNG/WEBP
+                        $isUnsupportedRawPrint = ($fileSize > 4800000);
+                    }
+                } else {
+                    $metaSendType = 'image';
+                }
             }
         }
     } elseif (isset($_FILES['file']) && $_FILES['file']['error'] !== UPLOAD_ERR_NO_FILE) {
@@ -898,8 +1104,18 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
     $apiResponse = '';
 
     if ($sendViaMeta && $metaToken && $phoneId) {
-        if (!empty($savedFilePath) && file_exists($savedFilePath)) {
-            list($metaSuccess, $apiResponse) = sendMetaWhatsAppMedia($phone, $savedFilePath, $savedFilename, $mediaType, $caption, $savedMime, $metaToken, $phoneId);
+        if (!empty($metaUploadPath) && file_exists($metaUploadPath)) {
+            if ($isUnsupportedRawPrint) {
+                $host = $_SERVER['HTTP_HOST'] ?? 'windy-slateblue-lapwing-44.hostingersite.com';
+                $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'https';
+                $directUrl = "{$scheme}://{$host}{$savedUrl}";
+                $linkMsg = ($caption !== '' ? "{$caption}\n\n" : '')
+                    . "📎 *High-Resolution File:* {$savedFilename} (" . round($fileSize / (1024 * 1024), 2) . " MB)\n🔗 Download full quality: {$directUrl}";
+                list($metaSuccess, $apiResponse) = sendMetaWhatsAppMessage($phone, $linkMsg, $metaToken, $phoneId);
+                $fallbackLinkSent = $metaSuccess;
+            } else {
+                list($metaSuccess, $apiResponse) = sendMetaWhatsAppMedia($phone, $metaUploadPath, $metaUploadName, $metaSendType, $caption, $metaUploadMime, $metaToken, $phoneId);
+            }
         } else {
             $sendText = $caption ?: "Sent attachment";
             list($metaSuccess, $apiResponse) = sendMetaWhatsAppMessage($phone, $sendText, $metaToken, $phoneId);
@@ -912,13 +1128,16 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
     $activeOrder = $db ? getLatestOrderForPhone($db, $phone) : null;
     $activeOrderId = $activeOrder ? (int)$activeOrder['id'] : null;
 
+    $msgId = null;
     if ($db) {
         dbUpsertContactSettings($db, $phone, ['bot_enabled' => 0]);
 
         $staffName = "{$currentUser['name']} (" . ucfirst($currentUser['role']) . ")";
+        $msgLabel = $caption ?: ($autoWrappedPdf ? "HD Print Proof ({$metaUploadName})" : "Attachment: {$savedFilename}");
         $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, media_type, media_url, media_filename, raw_payload, sent_by_user_id, sent_by_role, order_id) VALUES (?, ?, ?, 'outbound', 'manual_admin', ?, ?, ?, ?, ?, ?, ?, ?)");
         $status = $metaSuccess ? 'sent' : ($sendViaMeta ? 'failed' : 'sent');
-        $stmt->execute([$phone, $staffName, $caption ?: "Attachment: {$savedFilename}", $status, $mediaType, $savedUrl, $savedFilename, $apiResponse, (int)$currentUser['id'], $currentUser['role'], $activeOrderId]);
+        $stmt->execute([$phone, $staffName, $msgLabel, $status, $mediaType, $savedUrl, $savedFilename, $apiResponse, (int)$currentUser['id'], $currentUser['role'], $activeOrderId]);
+        $msgId = (int)$db->lastInsertId();
 
         // Auto-attach design proof or invoice file to active order
         if (!empty($savedUrl) && $activeOrder) {
@@ -932,12 +1151,17 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
 
     echo json_encode([
         "success" => true,
+        "message_id" => $msgId,
         "meta_sent" => $metaSuccess,
         "media_type" => $mediaType,
+        "meta_delivery_type" => $metaSendType,
         "media_url" => $savedUrl,
+        "hd_pdf_url" => $hdPdfUrl,
         "filename" => $savedFilename,
         "file_size" => $fileSize,
         "auto_sent_as_document" => $autoConvertedDoc,
+        "auto_wrapped_pdf" => $autoWrappedPdf,
+        "fallback_link_sent" => $fallbackLinkSent,
         "api_response" => $apiResponse
     ]);
     exit;

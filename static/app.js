@@ -2449,6 +2449,10 @@ function deleteChatFromMenu() {
             document.getElementById('media-upload-form').reset();
             const pre = document.getElementById('media-pre-preview');
             if (pre) { pre.classList.add('hidden'); pre.innerHTML = ''; }
+            const hdWrap = document.getElementById('media-hd-pdf-wrap');
+            const hdChk = document.getElementById('media-hd-pdf-checkbox');
+            if (hdWrap) hdWrap.classList.add('hidden');
+            if (hdChk) hdChk.checked = false;
             const prog = document.getElementById('media-upload-progress');
             if (prog) prog.classList.add('hidden');
             updateMediaFileInput();
@@ -2460,24 +2464,48 @@ function deleteChatFromMenu() {
             if (mediaType === 'image') {
                 fileInput.accept = "image/jpeg,image/png,image/webp";
             } else {
-                fileInput.accept = ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.cdr,.ai,.psd,.jpg,.jpeg,.png,.webp,.mp4";
+                fileInput.accept = ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.cdr,.ai,.psd,.tif,.tiff,.jpg,.jpeg,.png,.webp,.mp4";
             }
         }
 
         function previewSelectedUploadFile() {
             const fileInput = document.getElementById('media-file-input');
             const pre = document.getElementById('media-pre-preview');
+            const hdWrap = document.getElementById('media-hd-pdf-wrap');
+            const hdChk = document.getElementById('media-hd-pdf-checkbox');
             if (!fileInput || !pre) return;
             const file = fileInput.files && fileInput.files[0];
-            if (!file) { pre.classList.add('hidden'); pre.innerHTML = ''; return; }
+            if (!file) {
+                pre.classList.add('hidden');
+                pre.innerHTML = '';
+                if (hdWrap) hdWrap.classList.add('hidden');
+                if (hdChk) hdChk.checked = false;
+                return;
+            }
 
             const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
-            const isImg = (file.type || '').startsWith('image/');
+            const ext = (file.name.split('.').pop() || '').toLowerCase();
+            const isImg = (file.type || '').startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp'].includes(ext);
+            const isHeavyImg = isImg && file.size > 4.8 * 1024 * 1024;
+            const isRawPrint = ['cdr', 'ai', 'psd', 'zip', 'rar', 'tif', 'tiff', 'svg'].includes(ext);
+
+            if (hdWrap && hdChk) {
+                if (isImg) {
+                    hdWrap.classList.remove('hidden');
+                    hdChk.checked = isHeavyImg;
+                } else {
+                    hdWrap.classList.add('hidden');
+                    hdChk.checked = false;
+                }
+            }
+
             let warnNote = '';
             if (file.size > 100 * 1024 * 1024) {
                 warnNote = `<p class="text-[11px] font-bold text-red-600 mt-1">⚠️ File is ${sizeMB} MB. Meta WhatsApp caps documents at 100 MB.</p>`;
-            } else if (isImg && file.size > 4.8 * 1024 * 1024) {
-                warnNote = `<p class="text-[11px] font-bold text-amber-700 mt-1">ℹ️ High-res image (${sizeMB} MB &gt; 5 MB) will be auto-sent as an uncompressed Document so full print quality is preserved.</p>`;
+            } else if (isHeavyImg) {
+                warnNote = `<p class="text-[11px] font-bold text-emerald-700 mt-1">✨ High-res image (${sizeMB} MB &gt; 5 MB) will be auto-wrapped into a Lossless HD PDF (up to 100 MB) so your customer gets 100% print clarity on WhatsApp!</p>`;
+            } else if (isRawPrint) {
+                warnNote = `<p class="text-[11px] font-bold text-indigo-700 mt-1">ℹ️ Print source format (.${escapeHtml(ext)}) will be saved for Production &amp; sent to the customer via a direct download link.</p>`;
             }
 
             if (isImg && file.size < 25 * 1024 * 1024) {
@@ -2579,12 +2607,14 @@ function deleteChatFromMenu() {
             if (progBar) progBar.style.width = '0%';
             if (progText) progText.textContent = 'Starting upload...';
 
+            const sendAsHdPdf = !!document.getElementById('media-hd-pdf-checkbox')?.checked;
             try {
                 const formData = new FormData();
                 formData.append('phone', currentPhone);
                 formData.append('caption', caption);
                 formData.append('media_type', mediaType);
                 formData.append('send_via_meta', sendViaMeta);
+                formData.append('send_as_hd_pdf', sendAsHdPdf ? '1' : '0');
                 formData.append('file', file);
 
                 const result = await new Promise((resolve, reject) => {

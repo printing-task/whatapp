@@ -1569,7 +1569,7 @@
                             <input type="radio" name="modal_media_type" value="image" checked onchange="updateMediaFileInput()" class="text-emerald-600 focus:ring-0">
                             <div>
                                 <span class="font-bold text-slate-800 block text-xs"><i class="fas fa-image text-emerald-600 mr-1"></i> Photo / Image</span>
-                                <span class="text-[10px] text-slate-400">JPG, PNG, WEBP</span>
+                                <span class="text-[10px] text-slate-400">JPG, PNG, WEBP (Up to 100 MB — auto HD PDF &gt; 5 MB)</span>
                             </div>
                         </label>
                         <label class="flex items-center space-x-2.5 p-3 rounded-xl border border-slate-200 cursor-pointer hover:border-emerald-500 transition has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-50/60">
@@ -1586,6 +1586,15 @@
                     <input type="file" id="media-file-input" accept="image/jpeg,image/png,image/webp" onchange="previewSelectedUploadFile()" required
                            class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 border border-slate-200 rounded-xl p-1 bg-slate-50 cursor-pointer" />
                     <div id="media-pre-preview" class="hidden mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200"></div>
+                </div>
+                <div id="media-hd-pdf-wrap" class="hidden p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                    <label class="flex items-start space-x-2 cursor-pointer text-xs font-bold text-indigo-950">
+                        <input type="checkbox" id="media-hd-pdf-checkbox" class="mt-0.5 rounded text-indigo-600 focus:ring-0 w-4 h-4 flex-shrink-0">
+                        <span>
+                            <span>📄 Send as Lossless HD PDF (Zero WhatsApp compression — best for design approval)</span>
+                            <span class="block text-[10px] font-semibold text-indigo-700 mt-0.5">Preserves 100% print clarity and supports heavy images up to 100 MB.</span>
+                        </span>
+                    </label>
                 </div>
                 <div id="media-upload-progress" class="hidden space-y-1">
                     <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
@@ -2704,7 +2713,7 @@
     </div>
 
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261204-auto-date"></script>
+    <script src="/static/app.js?v=20261204-hd-media"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT
