@@ -1691,6 +1691,11 @@ function wfBuildRuleBasedAiReply($userPrompt, $latestOrder = null) {
 }
 
 function wfUpdateOrder($db, $orderId, array $data, array $actorUser, array $env) {
+    $role = $actorUser['role'] ?? '';
+    if (!in_array($role, ['superadmin', 'sales'], true)) {
+        return [false, 'Only Sales Executive or Superadmin can edit orders.', null];
+    }
+
     $order = getOrderById($db, $orderId);
     if (!$order) return [false, 'Order not found.', null];
 
@@ -1702,18 +1707,13 @@ function wfUpdateOrder($db, $orderId, array $data, array $actorUser, array $env)
         return [false, 'Completed orders are locked and cannot be edited. Please create a new printing order instead.', null];
     }
 
-    $role = $actorUser['role'] ?? '';
     $roleEditable = [
         'superadmin' => ['customer_name', 'title', 'service_type', 'quantity', 'size_specs', 'requirements', 'estimated_amount', 'priority', 'due_date', 'final_bill_amount', 'advance_paid', 'balance_due', 'invoice_number', 'bill_status', 'dispatch_tracking', 'delivery_address'],
         'sales' => ['customer_name', 'title', 'service_type', 'quantity', 'size_specs', 'requirements', 'estimated_amount', 'priority', 'due_date', 'final_bill_amount', 'advance_paid', 'balance_due', 'invoice_number', 'bill_status', 'dispatch_tracking', 'delivery_address'],
-        'designer' => ['title', 'quantity', 'size_specs', 'requirements', 'due_date'],
-        'production' => ['title', 'quantity', 'size_specs', 'requirements', 'due_date'],
-        'accounts' => ['title', 'quantity', 'size_specs', 'requirements', 'estimated_amount', 'final_bill_amount', 'advance_paid', 'balance_due', 'invoice_number', 'bill_status'],
-        'dispatch' => ['requirements', 'dispatch_tracking', 'delivery_address', 'due_date'],
     ];
     $allowedCols = $roleEditable[$role] ?? [];
     if (empty($allowedCols)) {
-        return [false, 'Your role cannot edit orders.', null];
+        return [false, 'Only Sales Executive or Superadmin can edit orders.', null];
     }
 
     if (array_key_exists('title', $data) && trim((string)$data['title']) === '') {

@@ -5468,7 +5468,7 @@ function deleteChatFromMenu() {
                 return;
             }
 
-            const role = currentUser.role || 'sales';
+            const role = currentUser.role || '';
             const isSalesOrAdmin = (role === 'superadmin' || role === 'sales');
             bar.classList.remove('hidden');
 
@@ -5531,8 +5531,8 @@ function deleteChatFromMenu() {
             }
 
             actionsHtml += `<button type="button" onclick="sendOrderStatusAction(${order.id})" title="Send live order status message to customer" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-circle-info mr-1"></i>Send Status</button>`;
-            actionsHtml += `<button type="button" onclick="openEditOrderModal(${order.id})" title="Edit order specs, quantity, size, requirements or billing" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit Order</button>`;
             if (isSalesOrAdmin) {
+                actionsHtml += `<button type="button" onclick="openEditOrderModal(${order.id})" title="Edit order specs, quantity, size, requirements or billing" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit Order</button>`;
                 actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id})" title="Reassign or move order to Designer, Production, Accounts, or Dispatch" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 font-bold text-[11px]"><i class="fas fa-people-arrows mr-1"></i>Reassign</button>`;
             }
             actionsHtml += `<button type="button" onclick="openOrderHistoryModal(${order.id})" title="View Stage Timeline" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-bold text-[11px]"><i class="fas fa-clock-rotate-left mr-1"></i>Timeline</button>`;
@@ -5653,13 +5653,17 @@ function deleteChatFromMenu() {
         }
 
         function openEditOrderModal(orderId) {
+            const role = currentUser?.role || '';
+            if (!['superadmin', 'sales'].includes(role)) {
+                alert('❌ Only Sales Executive or Superadmin can edit orders.');
+                return;
+            }
             const ord = findOrderById(orderId);
             if (!ord) {
                 alert('Order details not loaded yet — please refresh and try again.');
                 return;
             }
-            const role = currentUser?.role || 'sales';
-            const canBillDisp = ['superadmin', 'sales', 'accounts', 'dispatch'].includes(role);
+            const canBillDisp = ['superadmin', 'sales'].includes(role);
             document.getElementById('edit-order-id').value = String(ord.id);
             const codeBadge = document.getElementById('edit-order-code-badge');
             if (codeBadge) codeBadge.textContent = `${ord.order_code || ''} • ${(ord.stage_meta && ord.stage_meta.short_label) || ord.stage || ''}`;
@@ -5711,6 +5715,11 @@ function deleteChatFromMenu() {
 
         async function handleEditOrderSubmit(e) {
             e.preventDefault();
+            const role = currentUser?.role || '';
+            if (!['superadmin', 'sales'].includes(role)) {
+                alert('❌ Only Sales Executive or Superadmin can edit orders.');
+                return;
+            }
             const btn = document.getElementById('ord-edit-save-btn');
             if (btn) btn.disabled = true;
             try {
@@ -5728,8 +5737,7 @@ function deleteChatFromMenu() {
                     edit_notes: document.getElementById('edit-ord-notes').value.trim(),
                     notify_customer: !!document.getElementById('edit-ord-notify').checked
                 };
-                const role = currentUser?.role || 'sales';
-                if (['superadmin', 'sales', 'accounts', 'dispatch'].includes(role)) {
+                if (['superadmin', 'sales'].includes(role)) {
                     payload.final_bill_amount = Number(document.getElementById('edit-ord-final-bill').value || 0);
                     payload.advance_paid = Number(document.getElementById('edit-ord-advance').value || 0);
                     payload.balance_due = Number(document.getElementById('edit-ord-balance').value || 0);
@@ -5776,6 +5784,11 @@ function deleteChatFromMenu() {
         }
 
         async function openAssignOrderModal(orderId, defaultRole = '') {
+            const currentRole = currentUser?.role || '';
+            if (!['superadmin', 'sales'].includes(currentRole)) {
+                alert('❌ Only Sales Executive or Superadmin can assign or reassign staff.');
+                return;
+            }
             const ord = findOrderById(orderId);
             let roleToPick = defaultRole;
             if (!roleToPick && ord) {
@@ -5820,6 +5833,11 @@ function deleteChatFromMenu() {
 
         async function handleAssignOrderSubmit(e) {
             e.preventDefault();
+            const currentRole = currentUser?.role || '';
+            if (!['superadmin', 'sales'].includes(currentRole)) {
+                alert('❌ Only Sales Executive or Superadmin can assign or reassign staff.');
+                return;
+            }
             const payload = {
                 order_id: Number(document.getElementById('assign-order-id').value),
                 role: document.getElementById('assign-role').value,
@@ -6064,7 +6082,7 @@ function deleteChatFromMenu() {
             const countEl = document.getElementById('orders-search-count');
             const clearBtn = document.getElementById('orders-search-clear-btn');
             const searchInp = document.getElementById('orders-search-input');
-            const role = currentUser?.role || 'sales';
+            const role = currentUser?.role || '';
             const isSalesOrAdmin = (role === 'superadmin' || role === 'sales');
 
             if (searchInp) {
@@ -6177,8 +6195,8 @@ function deleteChatFromMenu() {
                     } else if (o.stage === 'dispatch' && (isSalesOrAdmin || role === 'dispatch')) {
                         btns += `<button type="button" onclick="openDispatchModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-teal-600 text-white font-bold text-[11px]">Dispatch / Complete</button>`;
                     }
-                    btns += `<button type="button" onclick="openEditOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit</button>`;
                     if (isSalesOrAdmin) {
+                        btns += `<button type="button" onclick="openEditOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit</button>`;
                         btns += `<button type="button" onclick="openAssignOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 font-bold text-[11px]"><i class="fas fa-people-arrows mr-1"></i>Reassign</button>`;
                     }
                     btns += `<button type="button" onclick="sendOrderStatusAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-circle-info mr-1"></i>Status</button>`;

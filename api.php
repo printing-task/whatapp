@@ -2884,6 +2884,11 @@ if ($routePath === '/api/dashboard/orders/assign' && $method === 'POST') {
 }
 
 if ($routePath === '/api/dashboard/orders/update' && $method === 'POST') {
+    if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Only Sales Executive or Superadmin can edit orders."]);
+        exit;
+    }
     $body = getJsonInput();
     list($ok, $msg, $order) = wfUpdateOrder($db, (int)($body['order_id'] ?? 0), $body, $currentUser, $env);
     if (!$ok) http_response_code(400);
