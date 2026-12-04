@@ -18,22 +18,8 @@ if (!file_exists($dbPath) && file_exists(__DIR__ . '/whatsapp_messages.db')) {
 }
 $envPath = __DIR__ . '/.env';
 
-// 1. Helper to read .env
-function getEnvValues($path) {
-    $env = [];
-    if (file_exists($path)) {
-        $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        foreach ($lines as $line) {
-            $line = trim($line);
-            if (empty($line) || strpos($line, '#') === 0) continue;
-            if (strpos($line, '=') !== false) {
-                list($key, $val) = explode('=', $line, 2);
-                $env[trim($key)] = trim($val, " \t\n\r\0\x0B\"'");
-            }
-        }
-    }
-    return $env;
-}
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/workflow.php';
 
 // 2. Helper to read JSON request input safely
 function getJsonInput() {
@@ -48,135 +34,7 @@ function getJsonInput() {
     return is_array($data) ? $data : [];
 }
 
-$env = getEnvValues($envPath);
-
-// 2. Initialize Database Connection
-function getDb($dbPath) {
-    try {
-        $db = new PDO("sqlite:" . $dbPath);
-        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-        
-        // Tables
-        $db->exec("CREATE TABLE IF NOT EXISTS messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone_number TEXT NOT NULL,
-            sender_name TEXT DEFAULT 'User',
-            message TEXT NOT NULL,
-            direction TEXT NOT NULL,
-            channel TEXT NOT NULL DEFAULT 'meta_whatsapp',
-            status TEXT DEFAULT 'received',
-            raw_payload TEXT,
-            ai_model TEXT,
-            latency_ms REAL DEFAULT 0,
-            media_type TEXT,
-            media_url TEXT,
-            media_filename TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS meta_conversations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone_number TEXT NOT NULL UNIQUE,
-            meta_conversation_id TEXT,
-            origin_type TEXT DEFAULT 'service',
-            pricing_category TEXT DEFAULT 'service',
-            is_billable INTEGER DEFAULT 0,
-            expiration_timestamp INTEGER,
-            last_inbound_time TIMESTAMP,
-            window_opened_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS contact_settings (
-            phone_number TEXT PRIMARY KEY,
-            bot_enabled INTEGER DEFAULT 1,
-            assigned_agent TEXT DEFAULT 'Support Team',
-            tags TEXT DEFAULT 'Customer',
-            notes TEXT DEFAULT ''
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS templates (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            category TEXT DEFAULT 'General',
-            content TEXT NOT NULL,
-            shortcut TEXT DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS bookings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone_number TEXT NOT NULL,
-            customer_name TEXT DEFAULT 'Customer',
-            service TEXT NOT NULL,
-            date_time TEXT NOT NULL,
-            status TEXT DEFAULT 'confirmed',
-            notes TEXT DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS webhook_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            source TEXT DEFAULT 'meta',
-            payload TEXT,
-            status TEXT DEFAULT 'received',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS leads (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone_number TEXT NOT NULL,
-            customer_name TEXT DEFAULT 'Lead',
-            business_name TEXT DEFAULT '',
-            category TEXT DEFAULT '',
-            area TEXT DEFAULT '',
-            website TEXT DEFAULT '',
-            source TEXT DEFAULT 'Broadcast / Manual',
-            status TEXT DEFAULT 'New',
-            last_messaged_at TIMESTAMP,
-            notes TEXT DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS security_events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone_number TEXT,
-            event_type TEXT DEFAULT 'scan',
-            description TEXT DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS call_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            call_id TEXT NOT NULL UNIQUE,
-            phone_number TEXT NOT NULL,
-            caller_name TEXT DEFAULT 'Customer',
-            direction TEXT NOT NULL DEFAULT 'inbound',
-            status TEXT NOT NULL DEFAULT 'ringing',
-            sdp_offer TEXT,
-            sdp_answer TEXT,
-            duration_seconds INTEGER DEFAULT 0,
-            raw_payload TEXT,
-            started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            ended_at TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        // Default templates if empty
-        $cnt = $db->query("SELECT COUNT(*) FROM templates")->fetchColumn();
-        if ($cnt == 0) {
-            $stmt = $db->prepare("INSERT INTO templates (title, category, content) VALUES (?, ?, ?)");
-            $stmt->execute(["Order Ready for Pickup", "Orders", "Hi {{name}}! Your printing order is ready for pickup. Feel free to collect it during our store hours!"]);
-            $stmt->execute(["Design Proof Approval", "Proofs", "Hello {{name}}, your requested design sample is ready for review. Please reply to approve or request revisions."]);
-            $stmt->execute(["Special 20% Discount", "Promotions", "Exciting news {{name}}! Enjoy 20% off all color printing and spiral binding this week. Place your order now!"]);
-        }
-
-        return $db;
-    } catch (Exception $e) {
-        return null;
-    }
-}
+$env = loadAppEnv($envPath);
 
 // 3. AI Reply Generation (Groq Cloud API + Fallback)
 function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile') {
@@ -382,12 +240,135 @@ function sendMetaWhatsAppMedia($recipient, $filePath, $filename, $mediaType, $ca
     return [($msgCode >= 200 && $msgCode < 300), $msgRes ?: $msgErr];
 }
 
-$db = getDb($dbPath);
+$db = getAppDb($env, $dbPath);
 $uri = $_SERVER['REQUEST_URI'] ?? '';
+$routePath = rtrim(parse_url($uri, PHP_URL_PATH) ?: '', '/');
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+// ====================================================================
+// AUTHENTICATION ROUTES (Public Login / Session Check / Logout)
+// ====================================================================
+if ($routePath === '/api/dashboard/auth/login' && $method === 'POST') {
+    if (!$db) {
+        http_response_code(500);
+        echo json_encode(["success" => false, "error" => "Database unavailable: " . ($GLOBALS['DB_LAST_ERROR'] ?? '')]);
+        exit;
+    }
+    $body = getJsonInput();
+    $email = strtolower(trim($body['email'] ?? ''));
+    $password = (string)($body['password'] ?? '');
+
+    if ($email === '' || $password === '') {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "Email and password are required."]);
+        exit;
+    }
+
+    $stmt = $db->prepare("SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1");
+    $stmt->execute([$email]);
+    $userRow = $stmt->fetch();
+
+    if (!$userRow || !verifyAndUpgradePassword($db, $userRow, $password)) {
+        http_response_code(401);
+        echo json_encode(["success" => false, "error" => "Invalid email or password."]);
+        exit;
+    }
+    if (empty($userRow['is_active'])) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Account disabled. Contact Superadmin."]);
+        exit;
+    }
+
+    $token = bin2hex(random_bytes(32));
+    $expTs = time() + (7 * 86400);
+    $expSql = gmdate('Y-m-d H:i:s', $expTs);
+    $nowSql = dbUtcNow();
+
+    @$db->prepare("DELETE FROM user_sessions WHERE expires_at < ?")->execute([$nowSql]);
+    $sStmt = $db->prepare("INSERT INTO user_sessions (user_id, token, expires_at) VALUES (?, ?, ?)");
+    $sStmt->execute([(int)$userRow['id'], $token, $expSql]);
+    $db->prepare("UPDATE users SET last_login_at = ? WHERE id = ?")->execute([$nowSql, (int)$userRow['id']]);
+
+    setAuthCookie($token, $expTs);
+
+    unset($userRow['password_hash']);
+    $userRow['id'] = (int)$userRow['id'];
+    $userRow['is_available'] = (bool)$userRow['is_available'];
+    $userRow['is_active'] = (bool)$userRow['is_active'];
+    $userRow['max_concurrent_orders'] = (int)$userRow['max_concurrent_orders'];
+
+    echo json_encode([
+        "success" => true,
+        "token" => $token,
+        "user" => $userRow,
+        "db_driver" => $GLOBALS['ACTIVE_DB_DRIVER']
+    ]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/auth/me') {
+    $user = getAuthenticatedUser($db);
+    if (!$user) {
+        echo json_encode([
+            "authenticated" => false,
+            "user" => null,
+            "db_driver" => $GLOBALS['ACTIVE_DB_DRIVER'],
+            "db_error" => $GLOBALS['DB_LAST_ERROR'] ?? ''
+        ]);
+        exit;
+    }
+    $withLoad = getUsersWithWorkload($db, $user['role']);
+    foreach ($withLoad as $wl) {
+        if ((int)$wl['id'] === (int)$user['id']) {
+            $user = $wl;
+            break;
+        }
+    }
+    echo json_encode([
+        "authenticated" => true,
+        "user" => $user,
+        "db_driver" => $GLOBALS['ACTIVE_DB_DRIVER'],
+        "db_error" => $GLOBALS['DB_LAST_ERROR'] ?? ''
+    ]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/auth/logout') {
+    $tok = extractRequestAuthToken();
+    if ($db && $tok !== '') {
+        @$db->prepare("DELETE FROM user_sessions WHERE token = ?")->execute([$tok]);
+    }
+    setAuthCookie('', time() - 3600);
+    echo json_encode(["success" => true]);
+    exit;
+}
+
+// Require authenticated user for all routes below
+$currentUser = getAuthenticatedUser($db);
+if (!$currentUser) {
+    http_response_code(401);
+    echo json_encode(["error" => "Authentication required", "auth_required" => true]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/auth/availability' && $method === 'POST') {
+    $body = getJsonInput();
+    $newAvail = isset($body['is_available']) ? ((bool)$body['is_available'] ? 1 : 0) : ($currentUser['is_available'] ? 0 : 1);
+    $db->prepare("UPDATE users SET is_available = ?, updated_at = ? WHERE id = ?")->execute([$newAvail, dbUtcNow(), (int)$currentUser['id']]);
+    $autoAssigned = [];
+    if ($newAvail === 1 && $currentUser['role'] === 'designer') {
+        $autoAssigned = wfTryAutoAssignWaitingDesignOrders($db, $env);
+    }
+    echo json_encode([
+        "success" => true,
+        "is_available" => (bool)$newAvail,
+        "auto_assigned" => $autoAssigned
+    ]);
+    exit;
+}
+
 // Route 1: Stats Overview
-if (strpos($uri, '/api/dashboard/stats') !== false) {
+if ($routePath === '/api/dashboard/stats') {
     if (!$db) {
         echo json_encode(["total_messages" => 0, "inbound_messages" => 0, "outbound_messages" => 0, "active_chats" => 0, "active_24h_windows" => 0]);
         exit;
@@ -397,24 +378,52 @@ if (strpos($uri, '/api/dashboard/stats') !== false) {
     $inbound = (int)$db->query("SELECT COUNT(*) FROM messages WHERE direction = 'inbound'")->fetchColumn();
     $outbound = (int)$db->query("SELECT COUNT(*) FROM messages WHERE direction = 'outbound'")->fetchColumn();
     $activeChats = (int)$db->query("SELECT COUNT(DISTINCT phone_number) FROM messages")->fetchColumn();
+    $totalBookings = (int)$db->query("SELECT COUNT(*) FROM bookings")->fetchColumn();
 
     $nowTs = time();
     $activeWindows = (int)$db->query("SELECT COUNT(DISTINCT REPLACE(phone_number, '+', '')) FROM meta_conversations WHERE expiration_timestamp > {$nowTs}")->fetchColumn();
+
+    $orderCounts = [
+        'pending_approval' => 0,
+        'waiting_designer' => 0,
+        'designing' => 0,
+        'design_approval_sent' => 0,
+        'production' => 0,
+        'accounts' => 0,
+        'dispatch' => 0,
+        'completed' => 0,
+        'rejected' => 0
+    ];
+    try {
+        $oRows = $db->query("SELECT stage, COUNT(*) AS cnt FROM orders GROUP BY stage")->fetchAll();
+        foreach ($oRows as $or) {
+            if (isset($orderCounts[$or['stage']])) {
+                $orderCounts[$or['stage']] = (int)$or['cnt'];
+            }
+        }
+    } catch (Exception $e) {}
 
     echo json_encode([
         "total_messages" => $total,
         "inbound_messages" => $inbound,
         "outbound_messages" => $outbound,
         "active_chats" => $activeChats,
+        "total_contacts" => $activeChats,
+        "total_bookings" => $totalBookings,
         "active_24h_windows" => $activeWindows,
         "groq_active" => !empty($env['GROQ_API_KEY']),
-        "meta_active" => !empty($env['WHATSAPP_TOKEN']) && !empty($env['WHATSAPP_PHONE_NUMBER_ID'])
+        "groq_configured" => !empty($env['GROQ_API_KEY']),
+        "groq_model" => $env['GROQ_MODEL'] ?? 'llama-3.3-70b-versatile',
+        "meta_active" => !empty($env['WHATSAPP_TOKEN']) && !empty($env['WHATSAPP_PHONE_NUMBER_ID']),
+        "active_db_driver" => $GLOBALS['ACTIVE_DB_DRIVER'],
+        "role" => $currentUser['role'],
+        "order_counts" => $orderCounts
     ]);
     exit;
 }
 
-// Route 2: Conversations List
-if (strpos($uri, '/api/dashboard/conversations') !== false) {
+// Route 2: Conversations List (Strictly Filtered by Role & Current Order Stage)
+if ($routePath === '/api/dashboard/conversations') {
     if (!$db) {
         echo json_encode(["conversations" => []]);
         exit;
@@ -431,14 +440,9 @@ if (strpos($uri, '/api/dashboard/conversations') !== false) {
                 CASE WHEN m.direction = 'inbound' AND m.sender_name NOT IN ('User', 'Customer', 'Campaign Outreach', 'Support Agent', 'Support Broadcast', 'Support Agent (AI)', 'printingtask Support') THEN m.sender_name ELSE NULL END,
                 m.phone_number
             ) as sender_name,
-            COALESCE(
-                NULLIF(m.message, ''),
-                CASE 
-                    WHEN m.media_type = 'image' THEN '📷 Photo'
-                    WHEN m.media_type = 'document' THEN '📄 ' || COALESCE(m.media_filename, 'Document')
-                    ELSE 'Attachment'
-                END
-            ) as last_message,
+            m.message as raw_message,
+            m.media_type,
+            m.media_filename,
             m.direction as last_direction,
             m.direction as last_message_direction,
             COALESCE(m.channel, 'whatsapp') as last_channel,
@@ -449,19 +453,20 @@ if (strpos($uri, '/api/dashboard/conversations') !== false) {
             m.status as last_message_status,
             (SELECT COUNT(*) FROM messages m2 WHERE REPLACE(m2.phone_number, '+', '') = REPLACE(m.phone_number, '+', '')) as total_messages,
             COALESCE(c.bot_enabled, 1) as bot_enabled,
+            c.tags as contact_tags,
             mc.expiration_timestamp,
             mc.origin_type,
             mc.pricing_category,
             mc.is_billable
         FROM messages m
         INNER JOIN (
-            SELECT phone_number, MAX(id) as max_id
+            SELECT MAX(id) as max_id
             FROM messages
             GROUP BY REPLACE(phone_number, '+', '')
         ) latest ON m.id = latest.max_id
         LEFT JOIN contact_settings c ON REPLACE(m.phone_number, '+', '') = REPLACE(c.phone_number, '+', '')
         LEFT JOIN meta_conversations mc ON REPLACE(m.phone_number, '+', '') = REPLACE(mc.phone_number, '+', '')
-        ORDER BY m.created_at DESC
+        ORDER BY m.id DESC
     ";
 
     $rows = $db->query($sql)->fetchAll();
@@ -475,6 +480,11 @@ if (strpos($uri, '/api/dashboard/conversations') !== false) {
         if (isset($seenPhones[$normPhone])) continue;
         $seenPhones[$normPhone] = true;
 
+        $activeOrder = getLatestOrderForPhone($db, $r['phone_number']);
+        if (!canUserAccessOrder($currentUser, $activeOrder)) {
+            continue;
+        }
+
         $expTs = (int)($r['expiration_timestamp'] ?? 0);
         $secondsLeft = max(0, $expTs - $nowTs);
         $isFreeActive = $secondsLeft > 0;
@@ -484,10 +494,35 @@ if (strpos($uri, '/api/dashboard/conversations') !== false) {
             $sName = $r['phone_number'];
         }
 
+        $lastMsg = trim((string)($r['raw_message'] ?? ''));
+        if ($lastMsg === '') {
+            if (($r['media_type'] ?? '') === 'image') {
+                $lastMsg = '📷 Photo';
+            } elseif (($r['media_type'] ?? '') === 'document') {
+                $lastMsg = '📄 ' . ($r['media_filename'] ?: 'Document');
+            } elseif (($r['media_type'] ?? '') === 'video') {
+                $lastMsg = '🎬 Video';
+            } elseif (!empty($r['media_type'])) {
+                $lastMsg = 'Attachment';
+            }
+        }
+
+        $stageMeta = $activeOrder ? ($activeOrder['stage_meta'] ?? getOrderStageMeta($activeOrder['stage'])) : getOrderStageMeta('lead');
+        $processTag = [
+            'stage' => $stageMeta['key'],
+            'stage_label' => $stageMeta['label'],
+            'short_label' => $stageMeta['short_label'],
+            'badge_class' => $stageMeta['badge_class'],
+            'icon' => $stageMeta['icon'],
+            'order_id' => $activeOrder ? (int)$activeOrder['id'] : null,
+            'order_code' => $activeOrder ? $activeOrder['order_code'] : null,
+            'assigned_to_name' => $activeOrder ? ($activeOrder['current_assignee_name'] ?: 'Sales / Admin') : 'Sales Team',
+        ];
+
         $convs[] = [
             "phone_number" => $r['phone_number'],
             "sender_name" => $sName,
-            "last_message" => $r['last_message'] ?: '',
+            "last_message" => $lastMsg,
             "last_direction" => $r['last_direction'],
             "last_message_direction" => $r['last_message_direction'],
             "last_channel" => $r['last_channel'] ?: 'whatsapp',
@@ -498,13 +533,16 @@ if (strpos($uri, '/api/dashboard/conversations') !== false) {
             "last_message_status" => $r['last_message_status'] ?: 'received',
             "total_messages" => (int)($r['total_messages'] ?? 1),
             "bot_enabled" => (bool)$r['bot_enabled'],
+            "contact_tags" => $r['contact_tags'] ?: '',
             "is_free_window_active" => $isFreeActive,
             "free_window_active" => $isFreeActive,
             "free_window_seconds_left" => $secondsLeft,
             "free_window_remaining_seconds" => $secondsLeft,
             "pricing_category" => $r['pricing_category'] ?: 'service',
             "origin_type" => $r['origin_type'] ?: 'service',
-            "is_billable" => (bool)$r['is_billable']
+            "is_billable" => (bool)$r['is_billable'],
+            "active_order" => $activeOrder,
+            "process_tag" => $processTag
         ];
     }
 
@@ -513,8 +551,13 @@ if (strpos($uri, '/api/dashboard/conversations') !== false) {
 }
 
 // Route 3: Messages for a Phone (GET) or Delete Messages (DELETE)
-if (strpos($uri, '/api/dashboard/messages') !== false) {
+if ($routePath === '/api/dashboard/messages') {
     if ($method === 'DELETE') {
+        if (($currentUser['role'] ?? '') !== 'superadmin') {
+            http_response_code(403);
+            echo json_encode(["error" => "Only Superadmin can delete messages."]);
+            exit;
+        }
         $body = getJsonInput();
         $ids = $body['ids'] ?? [];
         if ($db && is_array($ids) && count($ids) > 0) {
@@ -527,7 +570,13 @@ if (strpos($uri, '/api/dashboard/messages') !== false) {
 
     $phone = trim($_GET['phone'] ?? '');
     if (!$db || empty($phone)) {
-        echo json_encode(["messages" => [], "phone" => $phone, "bot_enabled" => true]);
+        echo json_encode(["messages" => [], "phone" => $phone, "bot_enabled" => true, "active_order" => null, "order_history" => []]);
+        exit;
+    }
+
+    if (!canUserAccessPhone($db, $currentUser, $phone)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Access denied: this chat is not currently assigned to your stage.", "stage_restricted" => true]);
         exit;
     }
 
@@ -567,16 +616,31 @@ if (strpos($uri, '/api/dashboard/messages') !== false) {
     $botRow = $bStmt->fetch();
     $botEnabled = $botRow ? (bool)$botRow['bot_enabled'] : true;
 
+    $activeOrder = getLatestOrderForPhone($db, $phone);
+    $orderHistory = [];
+    if ($activeOrder) {
+        $hStmt = $db->prepare("SELECT * FROM order_stage_history WHERE order_id = ? ORDER BY id DESC LIMIT 30");
+        $hStmt->execute([(int)$activeOrder['id']]);
+        $orderHistory = $hStmt->fetchAll();
+    }
+
     echo json_encode([
         "messages" => $msgs,
         "phone" => $phone,
-        "bot_enabled" => $botEnabled
+        "bot_enabled" => $botEnabled,
+        "active_order" => $activeOrder,
+        "order_history" => $orderHistory
     ]);
     exit;
 }
 
-// Route 4: Clear All Data (DELETE)
+// Route 4: Clear All Data (DELETE - Superadmin Only)
 if (strpos($uri, '/api/dashboard/clear') !== false) {
+    if ($method === 'DELETE' && ($currentUser['role'] ?? '') !== 'superadmin') {
+        http_response_code(403);
+        echo json_encode(["error" => "Only Superadmin can clear all messages."]);
+        exit;
+    }
     if ($method === 'DELETE' && $db) {
         $db->exec("DELETE FROM messages");
         $db->exec("DELETE FROM meta_conversations");
@@ -607,25 +671,35 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
         exit;
     }
 
+    if ($role !== 'customer' && !canUserAccessPhone($db, $currentUser, $recipient)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Access denied: this customer chat is not assigned to your stage.", "stage_restricted" => true]);
+        exit;
+    }
+
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
     $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
     $groqKey = $env['GROQ_API_KEY'] ?? '';
     $groqModel = $env['GROQ_MODEL'] ?? 'llama-3.3-70b-versatile';
+    $activeOrder = $db ? getLatestOrderForPhone($db, $recipient) : null;
+    $activeOrderId = $activeOrder ? (int)$activeOrder['id'] : null;
 
     // Case 1: Role is 'customer' -> Simulate inbound customer message + trigger AI auto-reply!
     if ($role === 'customer') {
         $inboundId = null;
         if ($db) {
-            $inStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status) VALUES (?, ?, ?, 'inbound', 'simulator', 'received')");
-            $inStmt->execute([$recipient, $senderName ?: 'Customer', $msgText]);
+            $inStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, order_id) VALUES (?, ?, ?, 'inbound', 'simulator', 'received', ?)");
+            $inStmt->execute([$recipient, $senderName ?: 'Customer', $msgText, $activeOrderId]);
             $inboundId = $db->lastInsertId();
         }
 
         // Check if bot enabled for this contact
         $botActive = true;
-        if ($db) {
-            $bStmt = $db->prepare("SELECT bot_enabled FROM contact_settings WHERE phone_number = ?");
-            $bStmt->execute([$recipient]);
+        if ($activeOrder && in_array($activeOrder['stage'], ['designing', 'design_approval_sent', 'production', 'accounts', 'dispatch'], true)) {
+            $botActive = false;
+        } elseif ($db) {
+            $bStmt = $db->prepare("SELECT bot_enabled FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? LIMIT 1");
+            $bStmt->execute([dbNormalizePhone($recipient), $recipient]);
             $bRow = $bStmt->fetch();
             if ($bRow && (int)$bRow['bot_enabled'] === 0) {
                 $botActive = false;
@@ -640,8 +714,8 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
         if ($botActive) {
             list($aiReply, $engineUsed, $latencyMs) = generateAiReply($msgText, $groqKey, $groqModel);
             if ($db) {
-                $outStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, ai_model, latency_ms) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'simulator', 'sent', ?, ?)");
-                $outStmt->execute([$recipient, $aiReply, $engineUsed, $latencyMs]);
+                $outStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, ai_model, latency_ms, sent_by_role, order_id) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'simulator', 'sent', ?, ?, 'ai', ?)");
+                $outStmt->execute([$recipient, $aiReply, $engineUsed, $latencyMs, $activeOrderId]);
                 $outboundId = $db->lastInsertId();
             }
         }
@@ -658,18 +732,22 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
         exit;
     }
 
-    // Case 2: Role is 'ai' -> AI generates agent response
+    // Case 2: Role is 'ai' -> AI generates agent response; otherwise logged-in human role
     $replyBody = $msgText;
     $engineUsed = null;
     $latencyMs = 0;
+    $sentByUserId = null;
+    $sentByRole = 'ai';
     if ($role === 'ai') {
         list($replyBody, $engineUsed, $latencyMs) = generateAiReply($msgText, $groqKey, $groqModel);
         $senderName = "Support Agent (AI)";
     } else {
-        $senderName = "printingtask Support";
-        // When human agent replies directly, pause AI bot for this contact so AI does not interrupt!
+        $sentByUserId = (int)$currentUser['id'];
+        $sentByRole = $currentUser['role'];
+        $senderName = "{$currentUser['name']} (" . ucfirst($currentUser['role']) . ")";
+        // When human staff replies directly, pause AI bot for this contact so AI does not interrupt!
         if ($db) {
-            $db->prepare("INSERT INTO contact_settings (phone_number, bot_enabled) VALUES (?, 0) ON CONFLICT(phone_number) DO UPDATE SET bot_enabled = 0")->execute([$recipient]);
+            dbUpsertContactSettings($db, $recipient, ['bot_enabled' => 0]);
         }
     }
 
@@ -689,7 +767,7 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
     $msgId = null;
 
     if ($db) {
-        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, ai_model, latency_ms) VALUES (?, ?, ?, 'outbound', ?, ?, ?, ?, ?)");
+        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, ai_model, latency_ms, sent_by_user_id, sent_by_role, order_id) VALUES (?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?)");
         $channel = ($role === 'ai') ? 'meta_whatsapp' : 'manual_admin';
         $stmt->execute([
             $recipient,
@@ -699,7 +777,10 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
             $msgStatus,
             is_string($apiResponse) ? $apiResponse : json_encode($apiResponse),
             $engineUsed,
-            $latencyMs
+            $latencyMs,
+            $sentByUserId,
+            $sentByRole,
+            $activeOrderId
         ]);
         $msgId = $db->lastInsertId();
     }
@@ -740,6 +821,12 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
     if (empty($phone)) {
         http_response_code(400);
         echo json_encode(["error" => "Phone number is required."]);
+        exit;
+    }
+
+    if (!canUserAccessPhone($db, $currentUser, $phone)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Access denied: this customer chat is not assigned to your stage.", "stage_restricted" => true]);
         exit;
     }
 
@@ -815,13 +902,25 @@ if (strpos($uri, '/api/dashboard/send-media') !== false) {
         $apiResponse = 'Saved locally (Meta forwarding disabled)';
     }
 
-    if ($db) {
-        // Pause bot for contact
-        $db->prepare("INSERT INTO contact_settings (phone_number, bot_enabled) VALUES (?, 0) ON CONFLICT(phone_number) DO UPDATE SET bot_enabled = 0")->execute([$phone]);
+    $activeOrder = $db ? getLatestOrderForPhone($db, $phone) : null;
+    $activeOrderId = $activeOrder ? (int)$activeOrder['id'] : null;
 
-        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, media_type, media_url, media_filename, raw_payload) VALUES (?, 'Support Agent', ?, 'outbound', 'manual_admin', ?, ?, ?, ?, ?)");
+    if ($db) {
+        dbUpsertContactSettings($db, $phone, ['bot_enabled' => 0]);
+
+        $staffName = "{$currentUser['name']} (" . ucfirst($currentUser['role']) . ")";
+        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, media_type, media_url, media_filename, raw_payload, sent_by_user_id, sent_by_role, order_id) VALUES (?, ?, ?, 'outbound', 'manual_admin', ?, ?, ?, ?, ?, ?, ?, ?)");
         $status = $metaSuccess ? 'sent' : ($sendViaMeta ? 'failed' : 'sent');
-        $stmt->execute([$phone, $caption ?: "Attachment: {$savedFilename}", $status, $mediaType, $savedUrl, $savedFilename, $apiResponse]);
+        $stmt->execute([$phone, $staffName, $caption ?: "Attachment: {$savedFilename}", $status, $mediaType, $savedUrl, $savedFilename, $apiResponse, (int)$currentUser['id'], $currentUser['role'], $activeOrderId]);
+
+        // Auto-attach design proof or invoice file to active order
+        if (!empty($savedUrl) && $activeOrder) {
+            if (in_array($currentUser['role'], ['designer', 'superadmin', 'sales'], true) && in_array($activeOrder['stage'], ['designing', 'design_approval_sent'], true)) {
+                $db->prepare("UPDATE orders SET design_file_url = ?, updated_at = ? WHERE id = ?")->execute([$savedUrl, dbUtcNow(), $activeOrderId]);
+            } elseif (in_array($currentUser['role'], ['accounts', 'superadmin'], true) && $activeOrder['stage'] === 'accounts') {
+                $db->prepare("UPDATE orders SET invoice_url = ?, updated_at = ? WHERE id = ?")->execute([$savedUrl, dbUtcNow(), $activeOrderId]);
+            }
+        }
     }
 
     echo json_encode([
@@ -846,6 +945,11 @@ if (strpos($uri, '/api/dashboard/trigger-ai-reply') !== false) {
     if (empty($phone)) {
         http_response_code(400);
         echo json_encode(["error" => "Phone is required"]);
+        exit;
+    }
+    if (!canUserAccessPhone($db, $currentUser, $phone)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Access denied to this chat."]);
         exit;
     }
 
@@ -920,6 +1024,11 @@ if (strpos($uri, '/api/dashboard/simulate-inbound') !== false) {
 
 // Route 10: Bulk Send (/api/dashboard/bulk-send)
 if (strpos($uri, '/api/dashboard/bulk-send') !== false) {
+    if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Only Superadmin or Sales can run bulk sends."]);
+        exit;
+    }
     $body = getJsonInput();
     $msgTemplate = trim($body['message'] ?? '');
     $recipients = $body['recipients'] ?? ($body['targets'] ?? ($body['phones'] ?? []));
@@ -966,6 +1075,11 @@ if (strpos($uri, '/api/dashboard/bulk-send') !== false) {
 
 // Route 11: Broadcast Promo (/api/dashboard/broadcast-promo)
 if (strpos($uri, '/api/dashboard/broadcast-promo') !== false) {
+    if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Only Superadmin or Sales can broadcast promos."]);
+        exit;
+    }
     $body = getJsonInput();
     $messageText = trim($body['message'] ?? '');
     $targetPhones = $body['phones'] ?? [];
@@ -1017,19 +1131,31 @@ if (strpos($uri, '/api/dashboard/broadcast-promo') !== false) {
 // Route 12: Templates (GET, POST, DELETE)
 if (strpos($uri, '/api/dashboard/templates') !== false) {
     if ($method === 'POST') {
+        if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+            http_response_code(403);
+            echo json_encode(["error" => "Only Superadmin or Sales can create templates."]);
+            exit;
+        }
         $body = getJsonInput();
         $title = trim($body['title'] ?? '');
         $cat = trim($body['category'] ?? 'General');
         $content = trim($body['content'] ?? '');
+        $stageKey = trim($body['stage_key'] ?? '');
+        $isApproval = !empty($body['is_approval_template']) ? 1 : 0;
         if ($title && $content && $db) {
-            $stmt = $db->prepare("INSERT INTO templates (title, category, content) VALUES (?, ?, ?)");
-            $stmt->execute([$title, $cat, $content]);
+            $stmt = $db->prepare("INSERT INTO templates (title, category, content, stage_key, is_approval_template) VALUES (?, ?, ?, ?, ?)");
+            $stmt->execute([$title, $cat, $content, $stageKey, $isApproval]);
         }
         echo json_encode(["status" => "success"]);
         exit;
     }
 
     if ($method === 'DELETE') {
+        if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+            http_response_code(403);
+            echo json_encode(["error" => "Only Superadmin or Sales can delete templates."]);
+            exit;
+        }
         $id = (int)($_GET['id'] ?? 0);
         if ($id && $db) {
             $db->prepare("DELETE FROM templates WHERE id = ?")->execute([$id]);
@@ -1077,8 +1203,13 @@ if (strpos($uri, '/api/dashboard/bookings') !== false) {
     exit;
 }
 
-// Route 14: Webhooks Log (/api/dashboard/webhooks)
+// Route 14: Webhooks Log (/api/dashboard/webhooks - Superadmin Only)
 if (strpos($uri, '/api/dashboard/webhooks') !== false) {
+    if (($currentUser['role'] ?? '') !== 'superadmin') {
+        http_response_code(403);
+        echo json_encode(["error" => "Only Superadmin can view raw webhook logs."]);
+        exit;
+    }
     $logs = $db ? $db->query("SELECT * FROM webhook_logs ORDER BY id DESC LIMIT 50")->fetchAll() : [];
     echo json_encode(["logs" => $logs]);
     exit;
@@ -1089,33 +1220,100 @@ if (strpos($uri, '/api/dashboard/contact/profile') !== false) {
     if ($method === 'POST') {
         $body = getJsonInput();
         $phone = trim($body['phone'] ?? '');
+        if (!canUserAccessPhone($db, $currentUser, $phone)) {
+            http_response_code(403);
+            echo json_encode(["error" => "Access denied to contact profile."]);
+            exit;
+        }
         $tags = trim($body['tags'] ?? 'Customer');
         $notes = trim($body['notes'] ?? '');
         $agent = trim($body['assigned_agent'] ?? 'Support Team');
 
         if ($db && $phone) {
-            $stmt = $db->prepare("INSERT INTO contact_settings (phone_number, tags, notes, assigned_agent) VALUES (?, ?, ?, ?) ON CONFLICT(phone_number) DO UPDATE SET tags = excluded.tags, notes = excluded.notes, assigned_agent = excluded.assigned_agent");
-            $stmt->execute([$phone, $tags, $notes, $agent]);
+            dbUpsertContactSettings($db, $phone, [
+                'tags' => $tags,
+                'notes' => $notes,
+                'assigned_agent' => $agent
+            ]);
         }
         echo json_encode(["success" => true]);
         exit;
     }
 
     $phone = $_GET['phone'] ?? '';
+    if (!empty($phone) && !canUserAccessPhone($db, $currentUser, $phone)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Access denied to contact profile."]);
+        exit;
+    }
     $settings = null;
     if ($db && $phone) {
-        $st = $db->prepare("SELECT * FROM contact_settings WHERE phone_number = ?");
-        $st->execute([$phone]);
+        $st = $db->prepare("SELECT * FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? LIMIT 1");
+        $st->execute([dbNormalizePhone($phone), $phone]);
         $settings = $st->fetch();
     }
-    echo json_encode(["profile" => $settings ?: ["phone_number" => $phone, "bot_enabled" => 1, "tags" => "Customer", "notes" => ""]]);
+    echo json_encode(["profile" => $settings ?: ["phone_number" => $phone, "bot_enabled" => 1, "tags" => "Lead", "notes" => ""]]);
     exit;
 }
 
-// Route 16: Settings (Save to .env)
+// Route 16A: Test MySQL Connection (/api/dashboard/settings/test-db - Superadmin Only)
+if ($routePath === '/api/dashboard/settings/test-db' && $method === 'POST') {
+    if (($currentUser['role'] ?? '') !== 'superadmin') {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Only Superadmin can test database connections."]);
+        exit;
+    }
+    $body = getJsonInput();
+    $host = trim($body['db_host'] ?? ($env['DB_HOST'] ?? '127.0.0.1'));
+    $port = trim($body['db_port'] ?? ($env['DB_PORT'] ?? '3306'));
+    $name = trim($body['db_name'] ?? ($env['DB_NAME'] ?? ''));
+    $user = trim($body['db_user'] ?? ($env['DB_USER'] ?? ''));
+    $pass = (string)($body['db_pass'] ?? '');
+    if ($pass === '') $pass = (string)($env['DB_PASS'] ?? '');
+
+    if ($name === '' || $user === '') {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "Database Name and MySQL Username are required."]);
+        exit;
+    }
+
+    try {
+        $dsn = "mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4";
+        $testPdo = new PDO($dsn, $user, $pass, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_TIMEOUT => 6
+        ]);
+        $ver = $testPdo->query("SELECT VERSION()")->fetchColumn();
+        $tables = $testPdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN);
+        echo json_encode([
+            "success" => true,
+            "version" => $ver,
+            "tables_count" => count($tables),
+            "tables" => $tables
+        ]);
+    } catch (Exception $e) {
+        http_response_code(400);
+        echo json_encode([
+            "success" => false,
+            "error" => $e->getMessage()
+        ]);
+    }
+    exit;
+}
+
+// Route 16: Settings (Save to .env - Superadmin Only for POST)
 if (strpos($uri, '/api/dashboard/settings') !== false) {
     if ($method === 'POST') {
+        if (($currentUser['role'] ?? '') !== 'superadmin') {
+            http_response_code(403);
+            echo json_encode(["error" => "Only Superadmin can modify CRM settings."]);
+            exit;
+        }
         $body = getJsonInput();
+        $newBiz = trim($body['business_name'] ?? '');
+        $newCustomPrompt = trim($body['custom_system_prompt'] ?? '');
+        $newDeepSeek = trim($body['deepseek_api_key'] ?? '');
+        $newDeepSeekModel = trim($body['deepseek_model'] ?? '');
         $newGroq = trim($body['groq_api_key'] ?? '');
         $newSarvam = trim($body['sarvam_api_key'] ?? '');
         $newModel = trim($body['groq_model'] ?? 'llama-3.3-70b-versatile');
@@ -1123,7 +1321,19 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
         $newPhoneId = trim($body['whatsapp_phone_number_id'] ?? '');
         $newWabaId = trim($body['whatsapp_waba_id'] ?? '');
         $newVerifyToken = trim($body['whatsapp_verify_token'] ?? '');
+        $newAppSecret = trim($body['meta_app_secret'] ?? '');
 
+        $newDbDriver = strtolower(trim($body['db_driver'] ?? ''));
+        $newDbHost = trim($body['db_host'] ?? '');
+        $newDbPort = trim($body['db_port'] ?? '');
+        $newDbName = trim($body['db_name'] ?? '');
+        $newDbUser = trim($body['db_user'] ?? '');
+        $newDbPass = (string)($body['db_pass'] ?? '');
+
+        if ($newBiz !== '') $env['BUSINESS_NAME'] = $newBiz;
+        if ($newCustomPrompt !== '') $env['CUSTOM_SYSTEM_PROMPT'] = $newCustomPrompt;
+        if ($newDeepSeek !== '') $env['DEEPSEEK_API_KEY'] = $newDeepSeek;
+        if ($newDeepSeekModel !== '') $env['DEEPSEEK_MODEL'] = $newDeepSeekModel;
         if ($newGroq) $env['GROQ_API_KEY'] = $newGroq;
         if ($newSarvam) $env['SARVAM_API_KEY'] = $newSarvam;
         if ($newModel) $env['GROQ_MODEL'] = $newModel;
@@ -1131,24 +1341,69 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
         if ($newPhoneId) $env['WHATSAPP_PHONE_NUMBER_ID'] = $newPhoneId;
         if ($newWabaId) $env['WHATSAPP_WABA_ID'] = $newWabaId;
         if ($newVerifyToken) $env['WHATSAPP_VERIFY_TOKEN'] = $newVerifyToken;
+        if ($newAppSecret) $env['META_APP_SECRET'] = $newAppSecret;
 
-        $content = "# WhatsApp CRM Environment Variables\n";
-        foreach ($env as $k => $v) {
-            $content .= "{$k}={$v}\n";
-        }
-        @file_put_contents($envPath, $content);
-        echo json_encode(["status" => "success", "message" => "Settings updated in .env"]);
+        if (in_array($newDbDriver, ['mysql', 'sqlite'], true)) $env['DB_DRIVER'] = $newDbDriver;
+        if ($newDbHost !== '') $env['DB_HOST'] = $newDbHost;
+        if ($newDbPort !== '') $env['DB_PORT'] = $newDbPort;
+        if ($newDbName !== '') $env['DB_NAME'] = $newDbName;
+        if ($newDbUser !== '') $env['DB_USER'] = $newDbUser;
+        if ($newDbPass !== '') $env['DB_PASS'] = $newDbPass;
+
+        saveAppEnv($envPath, $env);
+
+        // Immediately verify DB initialization if switched to MySQL
+        $testDb = getAppDb($env, $dbPath);
+        echo json_encode([
+            "status" => "success",
+            "message" => "Settings saved.",
+            "active_db_driver" => $GLOBALS['ACTIVE_DB_DRIVER'],
+            "db_error" => $GLOBALS['DB_LAST_ERROR'] ?? ''
+        ]);
         exit;
     }
 
+    $maskSecret = function ($val) {
+        if (empty($val)) return '';
+        return strlen($val) > 8 ? (substr($val, 0, 5) . '...' . substr($val, -4)) : 'Configured';
+    };
+    $groqKey = $env['GROQ_API_KEY'] ?? '';
     $sarvamKey = $env['SARVAM_API_KEY'] ?? '';
-    $maskedSarvam = strlen($sarvamKey) > 8 ? (substr($sarvamKey, 0, 5) . '...' . substr($sarvamKey, -4)) : ($sarvamKey ? 'Configured' : '');
+    $waToken = $env['WHATSAPP_TOKEN'] ?? '';
+    $deepKey = $env['DEEPSEEK_API_KEY'] ?? '';
+    $appSec = $env['META_APP_SECRET'] ?? '';
+    $host = $_SERVER['HTTP_HOST'] ?? 'windy-slateblue-lapwing-44.hostingersite.com';
+
     echo json_encode([
-        "groq_configured" => !empty($env['GROQ_API_KEY']),
+        "is_admin" => ($currentUser['role'] === 'superadmin'),
+        "business_name" => $env['BUSINESS_NAME'] ?? 'printingtask',
+        "custom_system_prompt" => $env['CUSTOM_SYSTEM_PROMPT'] ?? '',
+        "webhook_url" => "https://{$host}/api/webhook",
+        "deepseek_api_key_set" => !empty($deepKey),
+        "deepseek_api_key_masked" => $maskSecret($deepKey),
+        "deepseek_model" => $env['DEEPSEEK_MODEL'] ?? 'deepseek-chat',
+        "groq_configured" => !empty($groqKey),
+        "groq_api_key_set" => !empty($groqKey),
+        "groq_api_key_masked" => $maskSecret($groqKey),
         "groq_model" => $env['GROQ_MODEL'] ?? 'llama-3.3-70b-versatile',
         "sarvam_api_key_set" => !empty($sarvamKey),
-        "sarvam_api_key_masked" => $maskedSarvam,
-        "meta_configured" => !empty($env['WHATSAPP_TOKEN']) && !empty($env['WHATSAPP_PHONE_NUMBER_ID'])
+        "sarvam_api_key_masked" => $maskSecret($sarvamKey),
+        "meta_configured" => !empty($waToken) && !empty($env['WHATSAPP_PHONE_NUMBER_ID']),
+        "whatsapp_token_set" => !empty($waToken),
+        "whatsapp_token_masked" => $maskSecret($waToken),
+        "whatsapp_phone_number_id" => $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '',
+        "whatsapp_waba_id" => $env['WHATSAPP_WABA_ID'] ?? '',
+        "whatsapp_verify_token" => $env['WHATSAPP_VERIFY_TOKEN'] ?? '',
+        "meta_app_secret_set" => !empty($appSec),
+        "meta_app_secret_masked" => $maskSecret($appSec),
+        "db_driver" => $env['DB_DRIVER'] ?? 'sqlite',
+        "active_db_driver" => $GLOBALS['ACTIVE_DB_DRIVER'],
+        "db_host" => $env['DB_HOST'] ?? '127.0.0.1',
+        "db_port" => $env['DB_PORT'] ?? '3306',
+        "db_name" => $env['DB_NAME'] ?? 'u862239114_whatsapp_bot',
+        "db_user" => $env['DB_USER'] ?? '',
+        "db_pass_set" => !empty($env['DB_PASS']),
+        "db_last_error" => $GLOBALS['DB_LAST_ERROR'] ?? ''
     ]);
     exit;
 }
@@ -1156,10 +1411,14 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
 // Route 17: Bot Toggle
 if (strpos($uri, '/api/dashboard/contact/bot-toggle') !== false) {
     $phone = $_POST['phone'] ?? ($_GET['phone'] ?? '');
+    if ($phone && !canUserAccessPhone($db, $currentUser, $phone)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Access denied to toggle bot for this customer."]);
+        exit;
+    }
     $enabled = isset($_POST['enabled']) ? (int)$_POST['enabled'] : (isset($_GET['enabled']) ? (int)$_GET['enabled'] : 1);
     if ($db && $phone) {
-        $stmt = $db->prepare("INSERT INTO contact_settings (phone_number, bot_enabled) VALUES (?, ?) ON CONFLICT(phone_number) DO UPDATE SET bot_enabled = excluded.bot_enabled");
-        $stmt->execute([$phone, $enabled]);
+        dbUpsertContactSettings($db, $phone, ['bot_enabled' => $enabled]);
     }
     echo json_encode(["status" => "success", "phone" => $phone, "bot_enabled" => (bool)$enabled]);
     exit;
@@ -1216,6 +1475,11 @@ if (strpos($uri, '/api/dashboard/ai-personalize-campaign') !== false) {
 
 // Route 19: Broadcast & Campaign Execution (/api/dashboard/broadcast)
 if (strpos($uri, '/api/dashboard/broadcast') !== false) {
+    if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Only Superadmin or Sales can send broadcasts."]);
+        exit;
+    }
     $body = getJsonInput();
     $personalized = $body['personalized_messages'] ?? [];
     $numbers = $body['numbers'] ?? [];
@@ -1335,6 +1599,11 @@ if (strpos($uri, '/api/dashboard/broadcast') !== false) {
 
 // Route 20: CRM Leads (/api/dashboard/leads)
 if (strpos($uri, '/api/dashboard/leads') !== false) {
+    if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+        http_response_code(403);
+        echo json_encode(["error" => "Only Superadmin or Sales can manage CRM leads."]);
+        exit;
+    }
     if ($method === 'POST') {
         $body = getJsonInput();
         $phone = preg_replace('/[^0-9]/', '', $body['phone'] ?? '');
@@ -1380,8 +1649,13 @@ if (strpos($uri, '/api/dashboard/leads') !== false) {
     exit;
 }
 
-// Route 21: Delete Single Conversation (/api/dashboard/conversation)
+// Route 21: Delete Single Conversation (/api/dashboard/conversation - Superadmin Only)
 if (strpos($uri, '/api/dashboard/conversation') !== false && $method === 'DELETE') {
+    if (($currentUser['role'] ?? '') !== 'superadmin') {
+        http_response_code(403);
+        echo json_encode(["error" => "Only Superadmin can delete conversations."]);
+        exit;
+    }
     $phone = trim($_GET['phone'] ?? '');
     if ($db && $phone) {
         $clean = preg_replace('/[^0-9]/', '', $phone);
@@ -1623,8 +1897,10 @@ if (strpos($uri, '/api/dashboard/calls') !== false && $method === 'GET') {
     $activeRinging = null;
     if ($db) {
         $calls = $db->query("SELECT * FROM call_logs ORDER BY id DESC LIMIT 50")->fetchAll();
-        $rStmt = $db->query("SELECT * FROM call_logs WHERE status = 'ringing' AND direction = 'inbound' AND datetime(started_at) >= datetime('now', '-2 minutes') ORDER BY id DESC LIMIT 1");
-        $activeRinging = $rStmt ? $rStmt->fetch() : null;
+        $twoMinAgo = gmdate('Y-m-d H:i:s', time() - 120);
+        $rStmt = $db->prepare("SELECT * FROM call_logs WHERE status = 'ringing' AND direction = 'inbound' AND started_at >= ? ORDER BY id DESC LIMIT 1");
+        $rStmt->execute([$twoMinAgo]);
+        $activeRinging = $rStmt->fetch() ?: null;
     }
     echo json_encode([
         "calls" => $calls,
@@ -1910,6 +2186,378 @@ if (strpos($uri, '/api/dashboard/catalog') !== false && $method === 'GET') {
         "catalogs" => $catalogs,
         "products" => $products,
         "error" => $decoded['error']['message'] ?? ($prodErr ?: $err)
+    ]);
+    exit;
+}
+
+// ====================================================================
+// Route 31: Team Users & Roles Management (/api/dashboard/users*)
+// ====================================================================
+if ($routePath === '/api/dashboard/users/update' && $method === 'POST') {
+    if (($currentUser['role'] ?? '') !== 'superadmin') {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Only Superadmin can update team accounts."]);
+        exit;
+    }
+    $body = getJsonInput();
+    $uid = (int)($body['id'] ?? 0);
+    if (!$uid || !$db) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "User ID required."]);
+        exit;
+    }
+
+    $uStmt = $db->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
+    $uStmt->execute([$uid]);
+    $existing = $uStmt->fetch();
+    if (!$existing) {
+        http_response_code(404);
+        echo json_encode(["success" => false, "error" => "User not found."]);
+        exit;
+    }
+
+    $name = trim($body['name'] ?? $existing['name']);
+    $email = strtolower(trim($body['email'] ?? $existing['email']));
+    $phone = trim($body['phone'] ?? ($existing['phone'] ?? ''));
+    $role = trim($body['role'] ?? $existing['role']);
+    if (!in_array($role, ['superadmin', 'sales', 'designer', 'production', 'accounts', 'dispatch'], true)) {
+        $role = $existing['role'];
+    }
+    $isAvail = isset($body['is_available']) ? ((bool)$body['is_available'] ? 1 : 0) : (int)$existing['is_available'];
+    $maxOrders = isset($body['max_concurrent_orders']) ? max(1, (int)$body['max_concurrent_orders']) : (int)$existing['max_concurrent_orders'];
+    $isActive = isset($body['is_active']) ? ((bool)$body['is_active'] ? 1 : 0) : (int)$existing['is_active'];
+    $newPass = (string)($body['password'] ?? '');
+    $now = dbUtcNow();
+
+    if ($newPass !== '') {
+        $hash = password_hash($newPass, PASSWORD_BCRYPT);
+        $upd = $db->prepare("UPDATE users SET name = ?, email = ?, phone = ?, role = ?, is_available = ?, max_concurrent_orders = ?, is_active = ?, password_hash = ?, updated_at = ? WHERE id = ?");
+        $upd->execute([$name, $email, $phone, $role, $isAvail, $maxOrders, $isActive, $hash, $now, $uid]);
+    } else {
+        $upd = $db->prepare("UPDATE users SET name = ?, email = ?, phone = ?, role = ?, is_available = ?, max_concurrent_orders = ?, is_active = ?, updated_at = ? WHERE id = ?");
+        $upd->execute([$name, $email, $phone, $role, $isAvail, $maxOrders, $isActive, $now, $uid]);
+    }
+
+    $autoAssigned = [];
+    if ($role === 'designer' && $isAvail === 1 && $isActive === 1) {
+        $autoAssigned = wfTryAutoAssignWaitingDesignOrders($db, $env);
+    }
+
+    echo json_encode(["success" => true, "auto_assigned" => $autoAssigned]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/users') {
+    if ($method === 'POST') {
+        if (($currentUser['role'] ?? '') !== 'superadmin') {
+            http_response_code(403);
+            echo json_encode(["success" => false, "error" => "Only Superadmin can create team accounts."]);
+            exit;
+        }
+        $body = getJsonInput();
+        $name = trim($body['name'] ?? '');
+        $email = strtolower(trim($body['email'] ?? ''));
+        $phone = trim($body['phone'] ?? '');
+        $password = (string)($body['password'] ?? '');
+        $role = trim($body['role'] ?? 'sales');
+        $isAvail = isset($body['is_available']) ? ((bool)$body['is_available'] ? 1 : 0) : 1;
+        $maxOrders = max(1, (int)($body['max_concurrent_orders'] ?? ($role === 'designer' ? 1 : 10)));
+
+        if ($name === '' || $email === '' || strlen($password) < 4) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "error" => "Name, Email, and Password (min 4 chars) are required."]);
+            exit;
+        }
+        if (!in_array($role, ['superadmin', 'sales', 'designer', 'production', 'accounts', 'dispatch'], true)) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "error" => "Invalid role."]);
+            exit;
+        }
+
+        $dup = $db->prepare("SELECT COUNT(*) FROM users WHERE LOWER(email) = ?");
+        $dup->execute([$email]);
+        if ((int)$dup->fetchColumn() > 0) {
+            http_response_code(409);
+            echo json_encode(["success" => false, "error" => "Email already registered."]);
+            exit;
+        }
+
+        $hash = password_hash($password, PASSWORD_BCRYPT);
+        $ins = $db->prepare("INSERT INTO users (name, email, phone, password_hash, role, is_available, max_concurrent_orders, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)");
+        $ins->execute([$name, $email, $phone, $hash, $role, $isAvail, $maxOrders]);
+        $newId = (int)$db->lastInsertId();
+
+        $autoAssigned = [];
+        if ($role === 'designer' && $isAvail === 1) {
+            $autoAssigned = wfTryAutoAssignWaitingDesignOrders($db, $env);
+        }
+
+        echo json_encode(["success" => true, "id" => $newId, "auto_assigned" => $autoAssigned]);
+        exit;
+    }
+
+    if ($method === 'DELETE') {
+        if (($currentUser['role'] ?? '') !== 'superadmin') {
+            http_response_code(403);
+            echo json_encode(["success" => false, "error" => "Only Superadmin can delete users."]);
+            exit;
+        }
+        $uid = (int)($_GET['id'] ?? 0);
+        if ($uid === (int)$currentUser['id']) {
+            http_response_code(400);
+            echo json_encode(["success" => false, "error" => "You cannot delete your own logged-in account."]);
+            exit;
+        }
+        if ($uid && $db) {
+            @$db->prepare("DELETE FROM user_sessions WHERE user_id = ?")->execute([$uid]);
+            $db->prepare("DELETE FROM users WHERE id = ?")->execute([$uid]);
+        }
+        echo json_encode(["success" => true]);
+        exit;
+    }
+
+    $roleFilter = trim($_GET['role'] ?? '');
+    $users = getUsersWithWorkload($db, $roleFilter ?: null);
+    echo json_encode(["users" => $users]);
+    exit;
+}
+
+// ====================================================================
+// Route 32: Printing Order Workflow Pipeline (/api/dashboard/orders*)
+// ====================================================================
+if ($routePath === '/api/dashboard/orders/history' && $method === 'GET') {
+    $orderId = (int)($_GET['order_id'] ?? 0);
+    $order = getOrderById($db, $orderId);
+    if (!$order) {
+        http_response_code(404);
+        echo json_encode(["success" => false, "error" => "Order not found."]);
+        exit;
+    }
+    if (!canUserAccessOrder($currentUser, $order)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Access denied to this order history."]);
+        exit;
+    }
+    $hStmt = $db->prepare("SELECT * FROM order_stage_history WHERE order_id = ? ORDER BY id ASC");
+    $hStmt->execute([$orderId]);
+    echo json_encode([
+        "success" => true,
+        "order" => $order,
+        "history" => $hStmt->fetchAll()
+    ]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/create' && $method === 'POST') {
+    $body = getJsonInput();
+    list($ok, $msg, $order) = wfCreateOrder($db, $body, $currentUser, $env);
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/approve' && $method === 'POST') {
+    $body = getJsonInput();
+    $orderId = (int)($body['order_id'] ?? 0);
+    $designerId = !empty($body['designer_id']) ? (int)$body['designer_id'] : null;
+    $notify = !isset($body['notify_customer']) || (bool)$body['notify_customer'];
+    list($ok, $msg, $order) = wfApproveOrder($db, $orderId, $currentUser, $env, $designerId, $notify);
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/reject' && $method === 'POST') {
+    if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Only Sales Executive or Superadmin can reject orders."]);
+        exit;
+    }
+    $body = getJsonInput();
+    $orderId = (int)($body['order_id'] ?? 0);
+    $reason = trim($body['reason'] ?? 'Order declined by Sales/Admin');
+    $order = getOrderById($db, $orderId);
+    if (!$order) {
+        http_response_code(404);
+        echo json_encode(["success" => false, "error" => "Order not found."]);
+        exit;
+    }
+    $now = dbUtcNow();
+    $db->prepare("UPDATE orders SET stage = 'rejected', updated_at = ? WHERE id = ?")->execute([$now, $orderId]);
+    wfLogStageHistory($db, $orderId, $order['stage'], 'rejected', 'order_rejected', $currentUser, null, $reason);
+    wfSyncContactStageTag($db, $order['phone_number'], 'Rejected', $currentUser['name'], null);
+
+    if (!empty($body['notify_customer'])) {
+        $msgText = "❌ Hi {$order['customer_name']}, update on order *{$order['order_code']}* ({$order['title']}): {$reason}";
+        list($sentOk, $apiRes) = wfSendWhatsAppText($order['phone_number'], $msgText, $env);
+        wfRecordOutboundMessage($db, $order['phone_number'], "{$currentUser['name']} (Sales)", $msgText, $sentOk, $apiRes, (int)$currentUser['id'], $currentUser['role'], $orderId);
+    }
+
+    echo json_encode(["success" => true, "message" => "Order marked rejected.", "order" => getOrderById($db, $orderId)]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/assign' && $method === 'POST') {
+    if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Only Sales Executive or Superadmin can assign staff."]);
+        exit;
+    }
+    $body = getJsonInput();
+    $orderId = (int)($body['order_id'] ?? 0);
+    $assignRole = trim($body['role'] ?? 'designer');
+    $targetUserId = (int)($body['user_id'] ?? 0);
+    $order = getOrderById($db, $orderId);
+
+    if (!$order || !$targetUserId) {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "Order ID and User ID are required."]);
+        exit;
+    }
+    $tStmt = $db->prepare("SELECT * FROM users WHERE id = ? AND is_active = 1 LIMIT 1");
+    $tStmt->execute([$targetUserId]);
+    $targetUser = $tStmt->fetch();
+    if (!$targetUser) {
+        http_response_code(404);
+        echo json_encode(["success" => false, "error" => "Selected staff user not found or inactive."]);
+        exit;
+    }
+
+    $colMap = [
+        'sales' => 'assigned_sales_id',
+        'designer' => 'assigned_designer_id',
+        'production' => 'assigned_production_id',
+        'accounts' => 'assigned_accounts_id',
+        'dispatch' => 'assigned_dispatch_id'
+    ];
+    $stageMap = [
+        'designer' => 'designing',
+        'production' => 'production',
+        'accounts' => 'accounts',
+        'dispatch' => 'dispatch'
+    ];
+
+    $col = $colMap[$assignRole] ?? 'assigned_designer_id';
+    $newStage = $order['stage'];
+    if (!empty($body['move_stage']) || ($assignRole === 'designer' && in_array($order['stage'], ['pending_approval', 'waiting_designer', 'rejected'], true))) {
+        $newStage = $stageMap[$assignRole] ?? $order['stage'];
+    }
+    $now = dbUtcNow();
+    $db->prepare("UPDATE orders SET {$col} = ?, stage = ?, updated_at = ? WHERE id = ?")->execute([$targetUserId, $newStage, $now, $orderId]);
+    wfLogStageHistory($db, $orderId, $order['stage'], $newStage, 'manual_assigned', $currentUser, $targetUserId, "Assigned {$assignRole} -> {$targetUser['name']}");
+    $stMeta = getOrderStageMeta($newStage);
+    wfSyncContactStageTag($db, $order['phone_number'], $stMeta['short_label'], $targetUser['name'], true);
+
+    if (!empty($body['notify_customer']) && $newStage === 'designing') {
+        $fallback = "✅ Hi {{name}}, great news! Your printing order *{{order_code}}* ({{title}}) has been assigned to our designer *{{designer_name}}*!";
+        $msgText = wfRenderTemplate($db, 'designing', [
+            'name' => $order['customer_name'],
+            'order_code' => $order['order_code'],
+            'title' => $order['title'],
+            'designer_name' => $targetUser['name']
+        ], $fallback);
+        list($sentOk, $apiRes) = wfSendWhatsAppText($order['phone_number'], $msgText, $env);
+        wfRecordOutboundMessage($db, $order['phone_number'], "{$currentUser['name']} (Assigned)", $msgText, $sentOk, $apiRes, (int)$currentUser['id'], $currentUser['role'], $orderId);
+    }
+
+    echo json_encode(["success" => true, "message" => "Assigned to {$targetUser['name']}.", "order" => getOrderById($db, $orderId)]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/send-design-approval' && $method === 'POST') {
+    $body = getJsonInput();
+    list($ok, $msg, $order) = wfSendDesignApproval($db, (int)($body['order_id'] ?? 0), $currentUser, $env, trim($body['message'] ?? ''), trim($body['design_file_url'] ?? ''));
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/approve-design' && $method === 'POST') {
+    $body = getJsonInput();
+    list($ok, $msg, $order) = wfApproveDesignToProduction($db, (int)($body['order_id'] ?? 0), $currentUser, $env, trim($body['notes'] ?? ''));
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/production-complete' && $method === 'POST') {
+    $body = getJsonInput();
+    $notify = !isset($body['notify_customer']) || (bool)$body['notify_customer'];
+    list($ok, $msg, $order) = wfCompleteProductionToAccounts($db, (int)($body['order_id'] ?? 0), $currentUser, $env, trim($body['notes'] ?? ''), $notify);
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/send-bill' && $method === 'POST') {
+    $body = getJsonInput();
+    list($ok, $msg, $order) = wfSendBillToDispatch($db, (int)($body['order_id'] ?? 0), $currentUser, $env, $body);
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/dispatch-handover' && $method === 'POST') {
+    $body = getJsonInput();
+    list($ok, $msg, $order) = wfDispatchAndComplete($db, (int)($body['order_id'] ?? 0), $currentUser, $env, $body);
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders' && $method === 'GET') {
+    if (!$db) {
+        echo json_encode(["orders" => [], "stage_counts" => [], "free_designers" => []]);
+        exit;
+    }
+    $stmt = $db->query("
+        SELECT o.*,
+               us.name AS sales_name,
+               ud.name AS designer_name,
+               up.name AS production_name,
+               ua.name AS accounts_name,
+               udsp.name AS dispatch_name,
+               uap.name AS approved_by_name,
+               uc.name AS created_by_name
+        FROM orders o
+        LEFT JOIN users us ON o.assigned_sales_id = us.id
+        LEFT JOIN users ud ON o.assigned_designer_id = ud.id
+        LEFT JOIN users up ON o.assigned_production_id = up.id
+        LEFT JOIN users ua ON o.assigned_accounts_id = ua.id
+        LEFT JOIN users udsp ON o.assigned_dispatch_id = udsp.id
+        LEFT JOIN users uap ON o.approved_by_user_id = uap.id
+        LEFT JOIN users uc ON o.created_by_user_id = uc.id
+        ORDER BY o.id DESC
+        LIMIT 250
+    ");
+    $rows = $stmt ? $stmt->fetchAll() : [];
+    $visible = [];
+    $stageCounts = [
+        'pending_approval' => 0,
+        'waiting_designer' => 0,
+        'designing' => 0,
+        'design_approval_sent' => 0,
+        'production' => 0,
+        'accounts' => 0,
+        'dispatch' => 0,
+        'completed' => 0,
+        'rejected' => 0
+    ];
+
+    foreach ($rows as $row) {
+        $ord = enrichOrderRow($row);
+        if (!canUserAccessOrder($currentUser, $ord)) continue;
+        $visible[] = $ord;
+        $st = $ord['stage'];
+        if (isset($stageCounts[$st])) $stageCounts[$st]++;
+    }
+
+    $designers = in_array($currentUser['role'], ['superadmin', 'sales'], true) ? getUsersWithWorkload($db, 'designer') : [];
+
+    echo json_encode([
+        "orders" => $visible,
+        "stage_counts" => $stageCounts,
+        "free_designers" => $designers
     ]);
     exit;
 }

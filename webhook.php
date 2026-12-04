@@ -14,99 +14,18 @@ if (!file_exists($dbPath) && file_exists(__DIR__ . '/whatsapp_messages.db')) {
     @copy(__DIR__ . '/whatsapp_messages.db', $dbPath);
 }
 
-// 1. Read .env file
-function loadEnv($path) {
-    $env = [];
-    if (file_exists($path)) {
-        $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        foreach ($lines as $line) {
-            $line = trim($line);
-            if (empty($line) || strpos($line, '#') === 0) continue;
-            if (strpos($line, '=') !== false) {
-                list($key, $val) = explode('=', $line, 2);
-                $env[trim($key)] = trim($val, " \t\n\r\0\x0B\"'");
-            }
-        }
-    }
-    return $env;
-}
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/workflow.php';
 
-$env = loadEnv($envFile);
+$env = loadAppEnv($envFile);
 $verifyToken = $env['WHATSAPP_VERIFY_TOKEN'] ?? ($env['VERIFY_TOKEN'] ?? 'whatsapp_groq_bot_secret_123');
 
-// 2. Initialize Database
-function getDbConnection($dbPath) {
-    try {
-        $db = new PDO("sqlite:" . $dbPath);
-        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-
-        $db->exec("CREATE TABLE IF NOT EXISTS messages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone_number TEXT NOT NULL,
-            sender_name TEXT DEFAULT 'User',
-            message TEXT NOT NULL,
-            direction TEXT NOT NULL,
-            channel TEXT NOT NULL DEFAULT 'meta_whatsapp',
-            status TEXT DEFAULT 'received',
-            raw_payload TEXT,
-            ai_model TEXT,
-            latency_ms REAL DEFAULT 0,
-            media_type TEXT,
-            media_url TEXT,
-            media_filename TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS meta_conversations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            phone_number TEXT NOT NULL UNIQUE,
-            meta_conversation_id TEXT,
-            origin_type TEXT DEFAULT 'service',
-            pricing_category TEXT DEFAULT 'service',
-            is_billable INTEGER DEFAULT 0,
-            expiration_timestamp INTEGER,
-            last_inbound_time TIMESTAMP,
-            window_opened_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS contact_settings (
-            phone_number TEXT PRIMARY KEY,
-            bot_enabled INTEGER DEFAULT 1,
-            assigned_agent TEXT DEFAULT 'Support Team',
-            tags TEXT DEFAULT 'Customer',
-            notes TEXT DEFAULT ''
-        )");
-
-        $db->exec("CREATE TABLE IF NOT EXISTS call_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            call_id TEXT NOT NULL UNIQUE,
-            phone_number TEXT NOT NULL,
-            caller_name TEXT DEFAULT 'Customer',
-            direction TEXT NOT NULL DEFAULT 'inbound',
-            status TEXT NOT NULL DEFAULT 'ringing',
-            sdp_offer TEXT,
-            sdp_answer TEXT,
-            duration_seconds INTEGER DEFAULT 0,
-            raw_payload TEXT,
-            started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            ended_at TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )");
-
-        return $db;
-    } catch (Exception $e) {
-        return null;
-    }
-}
-
-// 3. Smart Printingtask Customer Support AI / Fallback Logic
+// 3. Smart Printingtask Requirement-Gathering AI / Fallback Logic
 function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile') {
     // If Groq API key is configured, call Groq
     if (!empty($apiKey) && strpos($apiKey, 'gsk_your') === false) {
         $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-        $systemPrompt = "You are the friendly, helpful WhatsApp Customer Support & Sales Representative for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'kitna paisa lagega', 'shadi card chahiye'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nPRINTING SERVICES & GUIDANCE:\n- Flex & Banners (Normal Flex, Star Flex, Backlit, Vinyl, Glow Sign): Ask for *size in feet* (e.g., 10x4 ft), quantity, and whether design is ready.\n- Visiting Cards (Matte, Glossy, Velvet, Gold Foil), Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards.\n- Document Printing: B/W ₹2/page, Color ₹10/page, Spiral Binding ₹35+.\n- Keep replies concise, warm, and formatted with WhatsApp *bold* and bullet points. Invite them to share their design file or text details right here.";
+        $systemPrompt = "You are the friendly WhatsApp Requirement-Gathering Assistant for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL WORKFLOW RULE:\n- Your job is ONLY to collect complete printing requirements from the customer lead so our **Sales Executive** can review pricing and approve the order for our Designer.\n- NEVER approve or confirm final orders, billing, or delivery commitments yourself — always clarify that our Sales Executive will review and confirm the order before assigning a Designer.\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'kitna paisa lagega', 'shadi card chahiye'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nREQUIREMENTS TO COLLECT:\n- Product / Service (Flex & Banners, Poster, Visiting Cards, Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards, Document Printing)\n- Exact Size (e.g. 10x4 ft, A4, A3) & Material/Quality (Normal Flex, Star Flex, Vinyl, Matte/Glossy/Velvet)\n- Quantity & Deadline / Due Date\n- Text content, logo, or reference image/PDF (invite them to upload here)\n- End by letting them know our Sales Executive is reviewing their inquiry and will confirm the order shortly.";
 
         $payload = json_encode([
             "model" => $model,
@@ -423,7 +342,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!is_dir($logDir)) @mkdir($logDir, 0755, true);
     @file_put_contents($logDir . '/last_webhook.json', $rawInput);
 
-    $db = getDbConnection($dbPath);
+    $db = getAppDb($env, $dbPath);
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
     $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
     $groqKey = $env['GROQ_API_KEY'] ?? '';
@@ -459,8 +378,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if ($db && !empty($callPhone)) {
                         if ($event === 'connect') {
-                            $cStmt = $db->prepare("INSERT INTO call_logs (call_id, phone_number, caller_name, direction, status, sdp_offer, raw_payload, started_at, updated_at) VALUES (?, ?, ?, ?, 'ringing', ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT(call_id) DO UPDATE SET status='ringing', sdp_offer=excluded.sdp_offer, raw_payload=excluded.raw_payload, updated_at=CURRENT_TIMESTAMP");
-                            $cStmt->execute([$callId, $callPhone, $senderName, $direction, $sdpOffer, json_encode($call)]);
+                            dbUpsertCallLog($db, $callId, [
+                                'phone_number' => $callPhone,
+                                'caller_name' => $senderName,
+                                'direction' => $direction,
+                                'status' => 'ringing',
+                                'sdp_offer' => $sdpOffer,
+                                'raw_payload' => json_encode($call)
+                            ], false);
 
                             // Log call event into chat timeline
                             $mStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, ?, ?, ?, 'meta_whatsapp_call', 'received', ?)");
@@ -479,8 +404,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 $finalStatus = 'missed';
                             }
 
-                            $uStmt = $db->prepare("INSERT INTO call_logs (call_id, phone_number, caller_name, direction, status, duration_seconds, raw_payload, ended_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT(call_id) DO UPDATE SET status=excluded.status, duration_seconds=MAX(duration_seconds, excluded.duration_seconds), raw_payload=excluded.raw_payload, ended_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP");
-                            $uStmt->execute([$callId, $callPhone, $senderName, $direction, $finalStatus, $durationSec, json_encode($call)]);
+                            dbUpsertCallLog($db, $callId, [
+                                'phone_number' => $callPhone,
+                                'caller_name' => $senderName,
+                                'direction' => $direction,
+                                'status' => $finalStatus,
+                                'duration_seconds' => $durationSec,
+                                'raw_payload' => json_encode($call)
+                            ], true);
                         }
                     }
                 }
@@ -494,8 +425,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $mapped = $st;
                             if ($st === 'accepted') $mapped = 'answered';
                             if ($st === 'terminated') $mapped = 'completed';
-                            $sStmt = $db->prepare("UPDATE call_logs SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE call_id = ?");
-                            $sStmt->execute([$mapped, $cId]);
+                            $sStmt = $db->prepare("UPDATE call_logs SET status = ?, updated_at = ? WHERE call_id = ?");
+                            $sStmt->execute([$mapped, dbUtcNow(), $cId]);
                         }
                     }
                 }
@@ -520,15 +451,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($db && !empty($recipientId)) {
                         if ($errCodeNum === 131047) {
                             // Meta officially confirmed 24-hour customer service window is EXPIRED
-                            $expStmt = $db->prepare("
-                                INSERT INTO meta_conversations (phone_number, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
-                                VALUES (?, 'expired', 'service', 1, 0, CURRENT_TIMESTAMP)
-                                ON CONFLICT(phone_number) DO UPDATE SET
-                                    origin_type = 'expired',
-                                    expiration_timestamp = 0,
-                                    updated_at = CURRENT_TIMESTAMP
-                            ");
-                            $expStmt->execute([$recipientId]);
+                            dbUpsertMetaConversation($db, $recipientId, [], 'expired');
                         } else {
                             $metaConvId = $conv['id'] ?? '';
                             $expTs = isset($conv['expiration_timestamp']) ? (int)$conv['expiration_timestamp'] : 0;
@@ -538,33 +461,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $isBillable = !empty($pricing['billable']) ? 1 : 0;
 
                             if ($expTs > 0) {
-                                $mcStmt = $db->prepare("
-                                    INSERT INTO meta_conversations (phone_number, meta_conversation_id, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
-                                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-                                    ON CONFLICT(phone_number) DO UPDATE SET
-                                        meta_conversation_id = COALESCE(NULLIF(excluded.meta_conversation_id, ''), meta_conversations.meta_conversation_id),
-                                        origin_type = excluded.origin_type,
-                                        pricing_category = excluded.pricing_category,
-                                        is_billable = excluded.is_billable,
-                                        expiration_timestamp = MAX(COALESCE(meta_conversations.expiration_timestamp, 0), excluded.expiration_timestamp),
-                                        updated_at = CURRENT_TIMESTAMP
-                                ");
-                                $mcStmt->execute([$recipientId, $metaConvId, $originType, $pricingCat, $isBillable, $expTs]);
+                                dbUpsertMetaConversation($db, $recipientId, [
+                                    'meta_conversation_id' => $metaConvId,
+                                    'origin_type' => $originType,
+                                    'pricing_category' => $pricingCat,
+                                    'is_billable' => $isBillable,
+                                    'expiration_timestamp' => $expTs
+                                ], 'expiration');
                             } elseif ($pricingType === 'free_customer_service' || ($pricingCat === 'service' && $isBillable === 0 && in_array($stVal, ['sent', 'delivered', 'read']))) {
                                 // Meta PMP confirmed free 24-hour customer service window is ACTIVE
                                 $stTs = !empty($stObj['timestamp']) ? (int)$stObj['timestamp'] : time();
                                 $fallbackExp = $stTs + 86400;
-                                $mcStmt = $db->prepare("
-                                    INSERT INTO meta_conversations (phone_number, origin_type, pricing_category, is_billable, expiration_timestamp, updated_at)
-                                    VALUES (?, 'free_customer_service', 'service', 0, ?, CURRENT_TIMESTAMP)
-                                    ON CONFLICT(phone_number) DO UPDATE SET
-                                        origin_type = 'free_customer_service',
-                                        pricing_category = 'service',
-                                        is_billable = 0,
-                                        expiration_timestamp = CASE WHEN COALESCE(meta_conversations.expiration_timestamp, 0) > ? THEN meta_conversations.expiration_timestamp ELSE ? END,
-                                        updated_at = CURRENT_TIMESTAMP
-                                ");
-                                $mcStmt->execute([$recipientId, $fallbackExp, time(), $fallbackExp]);
+                                dbUpsertMetaConversation($db, $recipientId, [
+                                    'expiration_timestamp' => $fallbackExp
+                                ], 'free_service');
                             }
                         }
                     }
@@ -576,12 +486,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $msgType = $msg['type'] ?? 'text';
                     $userText = '';
                     $aiInputText = '';
+                    $interactiveBtnId = '';
                     $mediaType = null;
                     $mediaUrl = null;
                     $mediaFilename = null;
 
                     if ($msgType === 'text') {
                         $userText = trim($msg['text']['body'] ?? '');
+                        $aiInputText = $userText;
+                    } elseif ($msgType === 'interactive') {
+                        $interactive = $msg['interactive'] ?? [];
+                        $interactiveBtnId = trim($interactive['button_reply']['id'] ?? ($interactive['list_reply']['id'] ?? ''));
+                        $userText = trim($interactive['button_reply']['title'] ?? ($interactive['list_reply']['title'] ?? $interactiveBtnId));
+                        $aiInputText = $userText;
+                    } elseif ($msgType === 'button') {
+                        $interactiveBtnId = trim($msg['button']['payload'] ?? '');
+                        $userText = trim($msg['button']['text'] ?? $interactiveBtnId);
                         $aiInputText = $userText;
                     } elseif ($msgType === 'image') {
                         $mediaType = 'image';
@@ -619,41 +539,91 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if (empty($senderId) || empty($userText)) continue;
 
-                    // 1. Save Inbound Message to SQLite
+                    $latestOrder = $db ? getLatestOrderForPhone($db, $senderId) : null;
+                    $latestOrderId = $latestOrder ? (int)$latestOrder['id'] : null;
+
+                    // 1. Save Inbound Message & Ensure Lead Settings + Open 24h Window
                     if ($db) {
-                        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, media_type, media_url, media_filename) VALUES (?, ?, ?, 'inbound', 'meta_whatsapp', 'received', ?, ?, ?, ?)");
-                        $stmt->execute([$senderId, $senderName, $userText, json_encode($msg), $mediaType, $mediaUrl, $mediaFilename]);
+                        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, media_type, media_url, media_filename, order_id) VALUES (?, ?, ?, 'inbound', 'meta_whatsapp', 'received', ?, ?, ?, ?, ?)");
+                        $stmt->execute([$senderId, $senderName, $userText, json_encode($msg), $mediaType, $mediaUrl, $mediaFilename, $latestOrderId]);
+
+                        // Initialize lead routing if contact_settings does not exist yet
+                        $cleanSender = dbNormalizePhone($senderId) ?: $senderId;
+                        $csChk = $db->prepare("SELECT phone_number FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? LIMIT 1");
+                        $csChk->execute([$cleanSender, $senderId]);
+                        if (!$csChk->fetchColumn()) {
+                            $freeSales = findFreeUserForRole($db, 'sales');
+                            dbUpsertContactSettings($db, $senderId, [
+                                'bot_enabled' => 1,
+                                'assigned_agent' => $freeSales ? $freeSales['name'] : 'Sales Team',
+                                'assigned_sales_id' => $freeSales ? (int)$freeSales['id'] : null,
+                                'tags' => 'Lead'
+                            ]);
+                        }
 
                         // Open / extend 24-hour Meta service window from Meta's exact message timestamp
-                        $cleanSender = preg_replace('/[^0-9]/', '', $senderId);
                         $msgTs = !empty($msg['timestamp']) ? (int)$msg['timestamp'] : time();
                         $expTs = $msgTs + 86400; // 24 hours from Meta inbound message timestamp
-                        $wStmt = $db->prepare("INSERT INTO meta_conversations (phone_number, origin_type, pricing_category, is_billable, expiration_timestamp, last_inbound_time, updated_at) VALUES (?, 'free_customer_service', 'service', 0, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ON CONFLICT(phone_number) DO UPDATE SET origin_type = 'free_customer_service', is_billable = 0, expiration_timestamp = excluded.expiration_timestamp, last_inbound_time = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP");
-                        $wStmt->execute([$cleanSender, $expTs]);
+                        dbUpsertMetaConversation($db, $cleanSender, ['expiration_timestamp' => $expTs], 'inbound_open');
                     }
 
-                    // 2. Check if Bot is enabled for this customer
+                    // 1B. Check Automatic Customer Design Approval when order is in 'design_approval_sent'
+                    if ($db && $latestOrder && ($latestOrder['stage'] ?? '') === 'design_approval_sent') {
+                        $cleanReplyText = trim($userText);
+                        if ($interactiveBtnId === 'APPROVE_DESIGN' || preg_match('/^(approve|approved|approve design|design approved|✅ approve design|ok proceed|final ok|final approve|yes approve)$/iu', $cleanReplyText)) {
+                            wfApproveDesignToProduction(
+                                $db,
+                                (int)$latestOrder['id'],
+                                ['id' => null, 'name' => $senderName ?: 'Customer', 'role' => 'customer'],
+                                $env,
+                                'Customer approved final design via WhatsApp'
+                            );
+                            continue;
+                        }
+                        if ($interactiveBtnId === 'REQUEST_CHANGES' || preg_match('/^(request changes|need changes|✏️ need changes|change design)$/iu', $cleanReplyText)) {
+                            $db->prepare("UPDATE orders SET stage = 'designing', updated_at = ? WHERE id = ?")->execute([dbUtcNow(), (int)$latestOrder['id']]);
+                            wfLogStageHistory(
+                                $db,
+                                (int)$latestOrder['id'],
+                                'design_approval_sent',
+                                'designing',
+                                'customer_requested_changes',
+                                ['id' => null, 'name' => $senderName ?: 'Customer', 'role' => 'customer'],
+                                $latestOrder['assigned_designer_id'],
+                                "Customer requested design changes: {$cleanReplyText}"
+                            );
+                            wfSyncContactStageTag($db, $senderId, 'Designing • Revisions', $latestOrder['designer_name'] ?: '', true);
+                            $revAck = "✏️ Got it! Please share the exact changes you'd like for order *{$latestOrder['order_code']}* — our designer has been notified and will update your design.";
+                            list($revOk, $revRes) = wfSendWhatsAppText($senderId, $revAck, $env);
+                            wfRecordOutboundMessage($db, $senderId, 'printingtask Workflow', $revAck, $revOk, $revRes, null, 'system', (int)$latestOrder['id']);
+                            continue;
+                        }
+                    }
+
+                    // 2. Check if Bot is enabled for this customer (force OFF during departmental stages)
                     $botActive = true;
-                    if ($db) {
-                        $cStmt = $db->prepare("SELECT bot_enabled FROM contact_settings WHERE phone_number = ?");
-                        $cStmt->execute([$senderId]);
+                    if ($latestOrder && in_array($latestOrder['stage'], ['designing', 'design_approval_sent', 'production', 'accounts', 'dispatch'], true)) {
+                        $botActive = false;
+                    } elseif ($db) {
+                        $cStmt = $db->prepare("SELECT bot_enabled FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? LIMIT 1");
+                        $cStmt->execute([dbNormalizePhone($senderId), $senderId]);
                         $cRow = $cStmt->fetch();
                         if ($cRow && isset($cRow['bot_enabled'])) {
                             $botActive = (bool)$cRow['bot_enabled'];
                         }
                     }
 
-                    // 3. Generate AI Reply and Send Back to WhatsApp!
+                    // 3. Generate AI Requirement-Gathering Reply and Send Back to WhatsApp!
                     if ($botActive) {
                         $replyText = getAiResponse($aiInputText, $groqKey, $groqModel);
 
                         // Send back via Meta WhatsApp Cloud API
                         list($sentSuccess, $sendResult) = sendMetaWhatsAppMessage($senderId, $replyText, $metaToken, $phoneId);
 
-                        // Save Outbound Reply to SQLite
+                        // Save Outbound Reply to DB
                         if ($db) {
-                            $oStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, ai_model) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'meta_whatsapp', ?, ?, 'printingtask AI')");
-                            $oStmt->execute([$senderId, $replyText, $sentSuccess ? 'sent' : 'failed', $sendResult]);
+                            $oStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, ai_model, sent_by_role, order_id) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'meta_whatsapp', ?, ?, 'printingtask AI', 'ai', ?)");
+                            $oStmt->execute([$senderId, $replyText, $sentSuccess ? 'sent' : 'failed', $sendResult, $latestOrderId]);
                         }
                     }
                 }

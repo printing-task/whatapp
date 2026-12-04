@@ -2,8 +2,13 @@
 # Hostinger Apache / LiteSpeed Security & Routing
 # =====================================================
 
-# 1. Strictly block sensitive files (.env, .git, .sqlite, .db) from public web access
-<FilesMatch "^\.env|^\.git|\.(db|sqlite|log|ini|sh|bat)$">
+# 1. Strictly block sensitive files (.env, .git, .sqlite, .db, .sql) and internal PHP libraries from public web access
+<FilesMatch "^\.env|^\.git|\.(db|sqlite|sql|log|ini|sh|bat)$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+<FilesMatch "^(db|workflow)\.php$">
     Order allow,deny
     Deny from all
 </FilesMatch>

@@ -1,10 +1,18 @@
 
 
 // ====================================================================
-// DASHBOARD STATE & DIRECT BOOTSTRAP (No Login / No Growhaz Token)
+// DASHBOARD STATE, ROLE AUTHENTICATION & WORKFLOW BOOTSTRAP
 // ====================================================================
 let currentBilling = null;
-let isAuthenticated = true;
+let isAuthenticated = false;
+let currentUser = null;
+let authToken = localStorage.getItem('pt_auth_token') || '';
+let currentStageFilter = 'all';
+let currentOrdersStageFilter = 'all';
+let allOrders = [];
+let ordersDesignersPool = [];
+let teamUsers = [];
+let activeChatOrder = null;
 let _lastBillingErrorPrompt = 0;
 
 function escSaasHtml(str) {
@@ -17,12 +25,234 @@ function escSaasHtml(str) {
 }
 
 const _nativeFetch = window.fetch.bind(window);
+window.fetch = async function (input, init = {}) {
+    const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+    if (urlStr.includes('/api/dashboard/') && !urlStr.includes('/api/dashboard/auth/login')) {
+        init = Object.assign({}, init);
+        const headers = new Headers(init.headers || {});
+        if (authToken && !headers.has('Authorization')) {
+            headers.set('Authorization', 'Bearer ' + authToken);
+        }
+        init.headers = headers;
+        if (!init.credentials) init.credentials = 'same-origin';
+    }
+    const resp = await _nativeFetch(input, init);
+    if (resp.status === 401 && urlStr.includes('/api/dashboard/') && !urlStr.includes('/api/dashboard/auth/')) {
+        isAuthenticated = false;
+        showLoginOverlay('Session expired. Please sign in again.');
+    }
+    return resp;
+};
+
+function showLoginOverlay(errMsg = '') {
+    const ov = document.getElementById('auth-login-overlay');
+    if (ov) ov.classList.remove('hidden');
+    const errBox = document.getElementById('login-error-box');
+    if (errBox) {
+        if (errMsg) {
+            errBox.textContent = errMsg;
+            errBox.classList.remove('hidden');
+        } else {
+            errBox.classList.add('hidden');
+        }
+    }
+}
+
+function hideLoginOverlay() {
+    document.getElementById('auth-login-overlay')?.classList.add('hidden');
+}
+
+function fillDemoLogin(email, pass) {
+    const eEl = document.getElementById('login-email');
+    const pEl = document.getElementById('login-password');
+    if (eEl) eEl.value = email;
+    if (pEl) pEl.value = pass;
+}
+
+function updateAvailabilityBadge(userObj) {
+    const btn = document.getElementById('header-avail-btn');
+    if (!btn || !userObj) return;
+    if (userObj.is_available) {
+        btn.className = 'px-2 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 transition whitespace-nowrap';
+        btn.innerHTML = '🟢 Free';
+    } else {
+        btn.className = 'px-2 py-1 rounded-lg text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 transition whitespace-nowrap';
+        btn.innerHTML = '🔴 Busy';
+    }
+}
+
+function applyRoleBasedUI() {
+    if (!currentUser) return;
+    const role = currentUser.role || 'sales';
+    const roleLabels = {
+        superadmin: 'Superadmin',
+        sales: 'Sales Exec',
+        designer: 'Designer',
+        production: 'Production',
+        accounts: 'Accounts',
+        dispatch: 'Dispatch'
+    };
+
+    const pill = document.getElementById('header-user-pill');
+    const uName = document.getElementById('header-user-name');
+    const uRole = document.getElementById('header-user-role');
+    if (pill) pill.classList.remove('hidden');
+    if (uName) uName.textContent = currentUser.name || currentUser.email || 'Staff';
+    if (uRole) uRole.textContent = roleLabels[role] || role.toUpperCase();
+    updateAvailabilityBadge(currentUser);
+
+    document.querySelectorAll('[data-roles]').forEach(el => {
+        const allowed = (el.getAttribute('data-roles') || '').split(',').map(s => s.trim());
+        if (allowed.includes(role)) {
+            el.classList.remove('hidden');
+        } else {
+            el.classList.add('hidden');
+        }
+    });
+
+    const stageFilterBar = document.getElementById('inbox-stage-filter-bar');
+    if (stageFilterBar) {
+        if (role === 'superadmin' || role === 'sales') {
+            stageFilterBar.classList.remove('hidden');
+        } else {
+            stageFilterBar.classList.add('hidden');
+            currentStageFilter = 'all';
+        }
+    }
+
+    const delChatBtn = document.getElementById('menu-delete-chat-btn');
+    if (delChatBtn) delChatBtn.classList.toggle('hidden', role !== 'superadmin');
+
+    // Clear stale chat pane when switching roles/users
+    if (!['chats', 'orders', 'team', 'analytics', 'templates', 'testai', 'webhooks', 'broadcast', 'calls', 'catalog'].includes(activeTab)) {
+        switchTab('chats');
+    } else {
+        const activeBtn = document.getElementById('tab-btn-' + activeTab);
+        if (activeBtn && activeBtn.classList.contains('hidden')) {
+            switchTab('chats');
+        }
+    }
+}
+
+async function handleLoginSubmit(e) {
+    e.preventDefault();
+    const email = (document.getElementById('login-email')?.value || '').trim();
+    const password = document.getElementById('login-password')?.value || '';
+    const errBox = document.getElementById('login-error-box');
+    const btn = document.getElementById('login-submit-btn');
+
+    if (errBox) errBox.classList.add('hidden');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<i class="fas fa-spinner fa-spin mr-1.5"></i>Signing in...`;
+    }
+
+    try {
+        const res = await _nativeFetch('/api/dashboard/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ email, password })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            if (errBox) {
+                errBox.textContent = data.error || 'Login failed. Please check credentials.';
+                errBox.classList.remove('hidden');
+            }
+            return;
+        }
+        authToken = data.token || '';
+        if (authToken) localStorage.setItem('pt_auth_token', authToken);
+        currentUser = data.user;
+        isAuthenticated = true;
+        currentPhone = null;
+        activeChatOrder = null;
+        hideLoginOverlay();
+        applyRoleBasedUI();
+
+        const dbBadge = document.getElementById('header-db-badge');
+        if (dbBadge && data.db_driver) dbBadge.textContent = 'DB: ' + String(data.db_driver).toUpperCase();
+
+        await fetchData(true);
+        if (currentUser && (currentUser.role === 'superadmin' || currentUser.role === 'sales')) {
+            fetchTeamUsers();
+        }
+    } catch (err) {
+        if (errBox) {
+            errBox.textContent = 'Network error: ' + err.message;
+            errBox.classList.remove('hidden');
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = `<i class="fas fa-right-to-bracket mr-1.5"></i>Sign In to Workspace`;
+        }
+    }
+}
+
+async function handleLogout() {
+    try { await fetch('/api/dashboard/auth/logout', { method: 'POST' }); } catch (_) {}
+    authToken = '';
+    localStorage.removeItem('pt_auth_token');
+    currentUser = null;
+    isAuthenticated = false;
+    currentPhone = null;
+    activeChatOrder = null;
+    allConversations = [];
+    document.getElementById('header-user-pill')?.classList.add('hidden');
+    showLoginOverlay();
+}
+
+async function toggleMyAvailability() {
+    if (!currentUser) return;
+    const nextVal = !currentUser.is_available;
+    try {
+        const res = await fetch('/api/dashboard/auth/availability', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_available: nextVal })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+            currentUser.is_available = data.is_available;
+            updateAvailabilityBadge(currentUser);
+            if (Array.isArray(data.auto_assigned) && data.auto_assigned.length > 0) {
+                alert(`🎉 Auto-assigned ${data.auto_assigned.length} waiting order(s) to free designer(s)!`);
+                fetchData(true);
+            }
+        }
+    } catch (err) {
+        alert('Failed to update availability: ' + err.message);
+    }
+}
 
 async function bootstrapAuthAndDashboard() {
-    isAuthenticated = true;
     try {
-        await fetchData(true);
-    } catch (_) {}
+        const headers = {};
+        if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+        const res = await _nativeFetch('/api/dashboard/auth/me', { headers, credentials: 'same-origin' });
+        const data = await res.json();
+        const dbBadge = document.getElementById('header-db-badge');
+        if (dbBadge && data.db_driver) dbBadge.textContent = 'DB: ' + String(data.db_driver).toUpperCase();
+
+        if (data.authenticated && data.user) {
+            currentUser = data.user;
+            isAuthenticated = true;
+            hideLoginOverlay();
+            applyRoleBasedUI();
+            await fetchData(true);
+            if (currentUser.role === 'superadmin' || currentUser.role === 'sales') {
+                fetchTeamUsers();
+            }
+        } else {
+            isAuthenticated = false;
+            showLoginOverlay();
+        }
+    } catch (err) {
+        isAuthenticated = false;
+        showLoginOverlay();
+    }
 }
 
 async function refreshBillingUI(billingObj = null) {
@@ -528,11 +758,12 @@ function deleteChatFromMenu() {
         let localTypingPhone = null;
         let activeTab = 'chats';
 
-        document.getElementById('webhook-full-url').innerText = window.location.origin + '/api/webhook';
+        const whFullUrlEl = document.getElementById('webhook-full-url');
+        if (whFullUrlEl) whFullUrlEl.innerText = window.location.origin + '/api/webhook';
 
         function switchTab(tab) {
             activeTab = tab;
-            ['chats', 'analytics', 'testai', 'templates', 'bookings', 'webhooks', 'broadcast', 'calls', 'catalog'].forEach(t => {
+            ['chats', 'orders', 'team', 'analytics', 'testai', 'templates', 'bookings', 'webhooks', 'broadcast', 'calls', 'catalog'].forEach(t => {
                 const view = document.getElementById('view-' + t);
                 const btn = document.getElementById('tab-btn-' + t);
                 if (view) {
@@ -545,13 +776,15 @@ function deleteChatFromMenu() {
                 }
                 if (btn) {
                     if (t === tab) {
-                        btn.className = 'px-3.5 py-2 rounded-lg bg-white text-emerald-700 font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0';
+                        btn.className = 'px-3 py-2 rounded-lg bg-white text-emerald-700 font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0';
                     } else {
-                        btn.className = 'px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0';
+                        btn.className = 'px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0';
                     }
                 }
             });
 
+            if (tab === 'orders') fetchOrders();
+            if (tab === 'team') fetchTeamUsers();
             if (tab === 'analytics') refreshGraphAndSecurityPanels();
             if (tab === 'templates') { fetchTemplates(); fetchMetaTemplates(); }
             if (tab === 'bookings') fetchBookings();
@@ -604,6 +837,8 @@ function deleteChatFromMenu() {
                     if (bookingsEl) bookingsEl.innerText = stats.total_bookings || 0;
                     if (navBookingsEl) navBookingsEl.innerText = stats.total_bookings || 0;
                     if (engineEl) engineEl.innerText = stats.deepseek_configured ? stats.deepseek_model : (stats.groq_configured ? stats.groq_model : 'printingtask AI');
+                    const dbBadge = document.getElementById('header-db-badge');
+                    if (dbBadge && stats.active_db_driver) dbBadge.textContent = 'DB: ' + String(stats.active_db_driver).toUpperCase();
 
                     // Update traffic balance ratio bar
                     if (totalMsg > 0) {
@@ -636,10 +871,19 @@ function deleteChatFromMenu() {
 
                     filterConversations();
 
-                    // Update active conversation free window UI
+                    // Update active conversation free window UI & auto-deselect if chat moved out of role stage
                     if (currentPhone) {
                         const activeConv = allConversations.find(c => c.phone_number === currentPhone);
-                        updateActiveFreeWindowUI(activeConv);
+                        if (!activeConv) {
+                            currentPhone = null;
+                            activeChatOrder = null;
+                            renderChatOrderWorkflowBar(null);
+                            updateActiveFreeWindowUI(null);
+                            const msgBox = document.getElementById('messages-container');
+                            if (msgBox) msgBox.innerHTML = `<div class="h-full flex items-center justify-center text-slate-400 text-xs p-6 text-center">Select a visible chat from your inbox.</div>`;
+                        } else {
+                            updateActiveFreeWindowUI(activeConv);
+                        }
                     }
 
                     // On desktop, auto-select first conversation. On mobile, let user see inbox first.
@@ -649,6 +893,9 @@ function deleteChatFromMenu() {
                         await loadMessages(false);
                     }
                 }
+
+                if (activeTab === 'orders') fetchOrders();
+                if (activeTab === 'team') fetchTeamUsers();
 
                 // Templates rarely change: fetch only once on boot or manual refresh
                 if (allTemplates.length === 0 || manual) {
@@ -696,6 +943,16 @@ function deleteChatFromMenu() {
                 const totalMsgs = c.total_messages !== undefined ? c.total_messages : 1;
                 const isFreeActive = !!(c.free_window_active || c.is_free_window_active);
                 const freeSeconds = c.free_window_remaining_seconds || c.free_window_seconds_left || 0;
+                const isSuperadmin = currentUser && currentUser.role === 'superadmin';
+                const pTag = c.process_tag || null;
+                const stageBadgeHtml = pTag ? `
+                    <span class="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border ${pTag.badge_class || 'bg-slate-100 text-slate-700 border-slate-300'}" title="Stage: ${escapeHtml(pTag.stage_label || '')}">
+                        <i class="fas ${pTag.icon || 'fa-tag'} text-[8px]"></i>
+                        <span>${escapeHtml(pTag.short_label || 'Lead')}</span>
+                        ${pTag.order_code ? `<span class="opacity-75 font-mono">#${escapeHtml(pTag.order_code)}</span>` : ''}
+                    </span>
+                    ${pTag.assigned_to_name ? `<span class="text-[9px] font-semibold text-slate-500 truncate max-w-[110px]"><i class="fas fa-user text-[8px] mr-0.5"></i>${escapeHtml(pTag.assigned_to_name)}</span>` : ''}
+                ` : '';
 
                 return `
                     <div onclick="selectChat('${c.phone_number}', '${escapeHtml(displayName)}', '${safeChannel}')" 
@@ -719,11 +976,14 @@ function deleteChatFromMenu() {
                                 </p>
                                 <div class="flex items-center space-x-1 flex-shrink-0">
                                     <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200/80 text-slate-600 font-mono font-bold">${totalMsgs}</span>
-                                    <button onclick="event.stopPropagation(); deleteChatByPhone('${c.phone_number}', '${escapeHtml(displayName)}')" title="Delete conversation" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 hover:text-red-600 p-1 rounded hover:bg-red-50 text-slate-400 transition ml-1">
-                                        <i class="fas fa-trash text-[11px]"></i>
-                                    </button>
+                                    ${isSuperadmin ? `
+                                        <button onclick="event.stopPropagation(); deleteChatByPhone('${c.phone_number}', '${escapeHtml(displayName)}')" title="Delete conversation" class="opacity-70 md:opacity-0 md:group-hover:opacity-100 hover:text-red-600 p-1 rounded hover:bg-red-50 text-slate-400 transition ml-1">
+                                            <i class="fas fa-trash text-[11px]"></i>
+                                        </button>
+                                    ` : ''}
                                 </div>
                             </div>
+                            ${stageBadgeHtml ? `<div class="mt-1.5 flex flex-wrap items-center gap-1">${stageBadgeHtml}</div>` : ''}
                             <!-- 24-Hour Free Promotional Window Tracker Badge -->
                             <div class="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px]">
                                 ${isFreeActive ? `
@@ -853,6 +1113,15 @@ function deleteChatFromMenu() {
             const reqPhone = currentPhone;
             try {
                 const res = await fetch(`/api/dashboard/messages?phone=${encodeURIComponent(reqPhone)}`);
+                if (res.status === 403 && reqPhone === currentPhone) {
+                    currentPhone = null;
+                    activeChatOrder = null;
+                    renderChatOrderWorkflowBar(null);
+                    const box = document.getElementById('messages-container');
+                    if (box) box.innerHTML = `<div class="h-full flex items-center justify-center text-slate-400 text-xs p-6 text-center">This chat has moved to another department stage.</div>`;
+                    await fetchData(true);
+                    return;
+                }
                 if (res.ok && reqPhone === currentPhone) {
                     const data = await res.json();
                     const isBotActive = data.bot_enabled !== false;
@@ -861,6 +1130,8 @@ function deleteChatFromMenu() {
                         const agentRadio = document.getElementById('role-agent');
                         if (agentRadio) agentRadio.checked = true;
                     }
+                    activeChatOrder = data.active_order || null;
+                    renderChatOrderWorkflowBar(activeChatOrder);
                     const isTyping = Boolean(data.is_typing || (localTypingPhone && localTypingPhone === reqPhone));
                     updateActiveCustomerProfileUI(data.customer_profile || null, isTyping);
                     renderMessages(data.messages || [], shouldScroll, isTyping);
@@ -933,16 +1204,18 @@ function deleteChatFromMenu() {
                 const bubbleBg = isOutbound ? 'bg-[#d9fdd3] text-slate-900 border border-emerald-200/50 rounded-tr-sm' : 'bg-white text-slate-900 border border-slate-200/80 rounded-tl-sm';
                 const senderLabel = isOutbound ? (m.sender_name || 'Support Agent') : escapeHtml(m.sender_name || 'Customer');
                 const engineTag = m.ai_model ? `<span class="text-[9px] px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded font-bold mr-1"><i class="fas fa-robot mr-1"></i>${escapeHtml(m.ai_model)}</span>` : '';
-                const triggerBtn = !isOutbound ? `<button onclick="triggerAiReplyForPrompt(decodeURIComponent('${encodeURIComponent(m.message || '')}'))" title="Generate AI Reply to this" class="ml-2 text-[10px] text-emerald-600 hover:text-emerald-800 font-bold underline"><i class="fas fa-wand-magic-sparkles mr-0.5"></i>AI Reply</button>` : '';
+                const isAdminRole = currentUser && currentUser.role === 'superadmin';
+                const canUseAi = currentUser && ['superadmin', 'sales'].includes(currentUser.role);
+                const triggerBtn = (!isOutbound && canUseAi) ? `<button onclick="triggerAiReplyForPrompt(decodeURIComponent('${encodeURIComponent(m.message || '')}'))" title="Generate AI Reply to this" class="ml-2 text-[10px] text-emerald-600 hover:text-emerald-800 font-bold underline"><i class="fas fa-wand-magic-sparkles mr-0.5"></i>AI Reply</button>` : '';
 
                 const isChecked = selectedMessageIds.has(m.id);
-                const selectCheckbox = isSelectMode ? `
+                const selectCheckbox = (isSelectMode && isAdminRole) ? `
                     <div class="flex items-center self-center ${isOutbound ? 'order-2 pl-2.5' : 'order-1 pr-2.5'}">
                         <input type="checkbox" class="msg-select-cb w-4 h-4 rounded text-emerald-600 focus:ring-0 cursor-pointer" data-id="${m.id}" ${isChecked ? 'checked' : ''} onchange="handleMessageSelectToggle(${m.id})">
                     </div>
                 ` : '';
 
-                const singleDeleteBtn = !isSelectMode ? `
+                const singleDeleteBtn = (!isSelectMode && isAdminRole) ? `
                     <button onclick="deleteSingleMessage(${m.id})" title="Delete message" class="opacity-60 md:opacity-0 md:group-hover:opacity-100 text-slate-300 hover:text-red-500 transition text-[11px] ml-1.5 p-0.5">
                         <i class="fas fa-trash"></i>
                     </button>
@@ -1420,6 +1693,8 @@ function deleteChatFromMenu() {
             const title = document.getElementById('tpl-title').value.trim();
             const category = document.getElementById('tpl-category').value;
             const content = document.getElementById('tpl-content').value.trim();
+            const stageKey = document.getElementById('tpl-stage-key')?.value || '';
+            const isApproval = !!document.getElementById('tpl-is-approval')?.checked;
             const submitMeta = document.getElementById('tpl-submit-meta')?.checked;
             const metaCat = document.getElementById('tpl-meta-category')?.value || 'UTILITY';
             const metaLang = document.getElementById('tpl-meta-language')?.value || 'en_US';
@@ -1427,7 +1702,7 @@ function deleteChatFromMenu() {
             await fetch('/api/dashboard/templates', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ title, category, content })
+                body: JSON.stringify({ title, category, content, stage_key: stageKey, is_approval_template: isApproval })
             });
 
             if (submitMeta) {
@@ -1452,6 +1727,8 @@ function deleteChatFromMenu() {
             closeCreateTemplateModal();
             document.getElementById('tpl-title').value = '';
             document.getElementById('tpl-content').value = '';
+            if (document.getElementById('tpl-stage-key')) document.getElementById('tpl-stage-key').value = '';
+            if (document.getElementById('tpl-is-approval')) document.getElementById('tpl-is-approval').checked = false;
             fetchTemplates();
             fetchMetaTemplates();
         }
@@ -2166,6 +2443,7 @@ function deleteChatFromMenu() {
                 const result = await new Promise((resolve, reject) => {
                     const xhr = new XMLHttpRequest();
                     xhr.open('POST', '/api/dashboard/send-media', true);
+                    if (authToken) xhr.setRequestHeader('Authorization', 'Bearer ' + authToken);
                     xhr.timeout = 300000; // 5 minutes for >10MB uploads
                     xhr.upload.onprogress = (ev) => {
                         if (ev.lengthComputable) {
@@ -2371,10 +2649,78 @@ function deleteChatFromMenu() {
                         orSec.classList.add('hidden');
                     }
                 }
+
+                // MySQL Database Config fields
+                const dbDrvEl = document.getElementById('set-db-driver');
+                const dbHostEl = document.getElementById('set-db-host');
+                const dbPortEl = document.getElementById('set-db-port');
+                const dbNameEl = document.getElementById('set-db-name');
+                const dbUserEl = document.getElementById('set-db-user');
+                const dbPassEl = document.getElementById('set-db-pass');
+                const dbActivePill = document.getElementById('set-db-active-pill');
+                const dbTestRes = document.getElementById('set-db-test-result');
+                if (dbDrvEl) dbDrvEl.value = s.db_driver || 'sqlite';
+                if (dbHostEl) dbHostEl.value = s.db_host || '127.0.0.1';
+                if (dbPortEl) dbPortEl.value = s.db_port || '3306';
+                if (dbNameEl) dbNameEl.value = s.db_name || 'u862239114_whatsapp_bot';
+                if (dbUserEl) dbUserEl.value = s.db_user || '';
+                if (dbPassEl) {
+                    dbPassEl.value = '';
+                    dbPassEl.placeholder = s.db_pass_set ? 'Configured (leave blank to keep)' : 'Enter MySQL password';
+                }
+                if (dbActivePill) {
+                    const act = String(s.active_db_driver || 'sqlite').toUpperCase();
+                    dbActivePill.textContent = `Active: ${act}`;
+                    dbActivePill.className = act === 'MYSQL'
+                        ? 'text-[10px] bg-emerald-100 text-emerald-900 font-extrabold px-2 py-0.5 rounded-full'
+                        : 'text-[10px] bg-cyan-100 text-cyan-900 font-extrabold px-2 py-0.5 rounded-full';
+                }
+                if (dbTestRes) {
+                    dbTestRes.textContent = s.db_last_error ? `Notice: ${s.db_last_error}` : '';
+                    dbTestRes.className = s.db_last_error ? 'text-[11px] font-semibold text-amber-700' : 'text-[11px] font-semibold text-slate-600';
+                }
             }
         }
 
         function closeSettingsModal() { document.getElementById('settings-modal').classList.add('hidden'); }
+
+        async function testMysqlConnection() {
+            const resEl = document.getElementById('set-db-test-result');
+            if (resEl) {
+                resEl.textContent = 'Testing MySQL connection...';
+                resEl.className = 'text-[11px] font-semibold text-cyan-700';
+            }
+            try {
+                const res = await fetch('/api/dashboard/settings/test-db', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        db_host: (document.getElementById('set-db-host')?.value || '').trim() || '127.0.0.1',
+                        db_port: (document.getElementById('set-db-port')?.value || '').trim() || '3306',
+                        db_name: (document.getElementById('set-db-name')?.value || '').trim(),
+                        db_user: (document.getElementById('set-db-user')?.value || '').trim(),
+                        db_pass: document.getElementById('set-db-pass')?.value || ''
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    if (resEl) {
+                        resEl.textContent = `✅ Connected (MySQL ${data.version || ''}, ${data.tables_count || 0} tables)`;
+                        resEl.className = 'text-[11px] font-bold text-emerald-700';
+                    }
+                } else {
+                    if (resEl) {
+                        resEl.textContent = `❌ ${data.error || 'Connection failed'}`;
+                        resEl.className = 'text-[11px] font-bold text-red-600';
+                    }
+                }
+            } catch (err) {
+                if (resEl) {
+                    resEl.textContent = `❌ ${err.message}`;
+                    resEl.className = 'text-[11px] font-bold text-red-600';
+                }
+            }
+        }
 
         async function handleSettingsSubmit(e) {
             e.preventDefault();
@@ -2395,6 +2741,12 @@ function deleteChatFromMenu() {
             const orSec = document.getElementById('set-openrouter-section');
             const orKey = (orSec && !orSec.classList.contains('hidden')) ? (document.getElementById('set-openrouter-key')?.value || '').trim() : '';
             const orModel = (orSec && !orSec.classList.contains('hidden')) ? (document.getElementById('set-openrouter-model')?.value || '') : '';
+            const dbDriver = document.getElementById('set-db-driver')?.value || 'sqlite';
+            const dbHost = (document.getElementById('set-db-host')?.value || '').trim();
+            const dbPort = (document.getElementById('set-db-port')?.value || '').trim();
+            const dbName = (document.getElementById('set-db-name')?.value || '').trim();
+            const dbUser = (document.getElementById('set-db-user')?.value || '').trim();
+            const dbPass = document.getElementById('set-db-pass')?.value || '';
             const btn = document.getElementById('save-settings-btn');
 
             btn.disabled = true;
@@ -2410,8 +2762,14 @@ function deleteChatFromMenu() {
                 sarvam_api_key: sarvamKey,
                 whatsapp_token: metaToken,
                 whatsapp_phone_number_id: phoneId,
-                whatsapp_verify_token: verifyToken
+                whatsapp_verify_token: verifyToken,
+                db_driver: dbDriver,
+                db_host: dbHost,
+                db_port: dbPort,
+                db_name: dbName,
+                db_user: dbUser
             };
+            if (dbPass) bodyPayload.db_pass = dbPass;
             if (metaAppSecret) bodyPayload.meta_app_secret = metaAppSecret;
             if (orKey) bodyPayload.openrouter_api_key = orKey;
             if (orModel) bodyPayload.openrouter_guard_model = orModel;
@@ -2422,15 +2780,26 @@ function deleteChatFromMenu() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(bodyPayload)
                 });
+                const resData = await res.json().catch(() => ({}));
                 if (res.ok) {
                     if (businessName) {
                         const brandTitle = document.getElementById('header-brand-title');
                         if (brandTitle) brandTitle.textContent = `${businessName} Desk`;
                     }
+                    const dbBadge = document.getElementById('header-db-badge');
+                    if (dbBadge && resData.active_db_driver) {
+                        dbBadge.textContent = 'DB: ' + String(resData.active_db_driver).toUpperCase();
+                    }
                     closeSettingsModal();
-                    alert("Settings saved & synced to cloud!");
+                    if (resData.db_error) {
+                        alert(`Settings saved, but MySQL connection fell back to SQLite:\n${resData.db_error}`);
+                    } else {
+                        alert(`Settings saved! Active Database: ${String(resData.active_db_driver || dbDriver).toUpperCase()}`);
+                    }
                     refreshBillingUI();
                     fetchData(true);
+                } else {
+                    alert("Error: " + (resData.error || 'Failed to save settings'));
                 }
             } catch (err) {
                 alert("Error saving settings: " + err.message);
@@ -2616,6 +2985,19 @@ function deleteChatFromMenu() {
             filterConversations();
         }
 
+        function setStageFilter(stage) {
+            currentStageFilter = stage || 'all';
+            document.querySelectorAll('.stage-filter-pill').forEach(el => {
+                const key = el.getAttribute('data-stage-filter');
+                if (key === currentStageFilter) {
+                    el.classList.add('ring-2', 'ring-slate-800');
+                } else {
+                    el.classList.remove('ring-2', 'ring-slate-800');
+                }
+            });
+            filterConversations();
+        }
+
         function filterConversations() {
             const q = (document.getElementById('search-input')?.value || '').toLowerCase();
             let filtered = allConversations || [];
@@ -2625,11 +3007,23 @@ function deleteChatFromMenu() {
                 filtered = filtered.filter(c => c.free_window_active === true);
             }
 
+            // Filter by Order Process Stage if selected (Sales / Superadmin)
+            if (currentStageFilter && currentStageFilter !== 'all') {
+                filtered = filtered.filter(c => {
+                    const ord = c.active_order;
+                    if (currentStageFilter === 'lead') return !ord || ord.stage === 'lead';
+                    if (currentStageFilter === 'designing') return ord && (ord.stage === 'designing' || ord.stage === 'design_approval_sent');
+                    return ord && ord.stage === currentStageFilter;
+                });
+            }
+
             if (q) {
                 filtered = filtered.filter(c => 
                     (c.phone_number && c.phone_number.toLowerCase().includes(q)) ||
                     (c.sender_name && c.sender_name.toLowerCase().includes(q)) ||
-                    (c.last_message && c.last_message.toLowerCase().includes(q))
+                    (c.last_message && c.last_message.toLowerCase().includes(q)) ||
+                    (c.active_order && c.active_order.order_code && c.active_order.order_code.toLowerCase().includes(q)) ||
+                    (c.process_tag && c.process_tag.assigned_to_name && c.process_tag.assigned_to_name.toLowerCase().includes(q))
                 );
             }
             renderConversations(filtered);
@@ -4782,5 +5176,639 @@ function deleteChatFromMenu() {
                 alert('🛍️ WhatsApp Catalog sent to +' + to + '!');
             } else {
                 alert('Catalog send failed: ' + (data.error || 'Ensure catalog is linked to WABA in Meta WhatsApp Manager'));
+            }
+        }
+
+        // ====================================================================
+        // PRINTING ORDER WORKFLOW BAR, MODALS, PIPELINE BOARD & TEAM ROLES
+        // ====================================================================
+        function renderChatOrderWorkflowBar(order) {
+            const bar = document.getElementById('chat-order-workflow-bar');
+            if (!bar) return;
+            if (!currentPhone || !currentUser) {
+                bar.classList.add('hidden');
+                bar.innerHTML = '';
+                return;
+            }
+
+            const role = currentUser.role || 'sales';
+            const isSalesOrAdmin = (role === 'superadmin' || role === 'sales');
+            bar.classList.remove('hidden');
+
+            if (!order) {
+                if (!isSalesOrAdmin) {
+                    bar.classList.add('hidden');
+                    return;
+                }
+                bar.innerHTML = `
+                    <div class="flex items-center space-x-2 min-w-0">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-700 border border-slate-300">
+                            <i class="fas fa-user-plus mr-1"></i>Lead Inquiry (AI Requirement Gathering)
+                        </span>
+                        <span class="text-[11px] text-slate-500 hidden sm:inline truncate">Create an order once customer requirements are ready</span>
+                    </div>
+                    <button type="button" onclick="openCreateOrderModal('${escapeHtml(currentPhone)}', '${escapeHtml(currentContactName)}')"
+                            class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shadow-xs transition flex items-center space-x-1">
+                        <i class="fas fa-plus"></i><span>Create Printing Order</span>
+                    </button>
+                `;
+                return;
+            }
+
+            const st = order.stage || 'pending_approval';
+            const meta = order.stage_meta || { short_label: st, badge_class: 'bg-slate-100 text-slate-700 border-slate-300', icon: 'fa-tag' };
+            const assignee = order.current_assignee_name ? `• Assigned: ${escapeHtml(order.current_assignee_name)}` : '';
+
+            let actionsHtml = '';
+            if (st === 'pending_approval' && isSalesOrAdmin) {
+                actionsHtml += `<button type="button" onclick="approveOrderAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">✅ Approve &amp; Auto-Assign Designer</button>`;
+                actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id}, 'designer')" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold text-[11px]">Pick Designer</button>`;
+                actionsHtml += `<button type="button" onclick="rejectOrderAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-[11px]">Reject</button>`;
+            } else if (st === 'waiting_designer' && isSalesOrAdmin) {
+                actionsHtml += `<span class="px-2 py-1 rounded-lg bg-orange-100 text-orange-800 font-bold text-[10px]">⏳ Queued for Free Designer</span>`;
+                actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id}, 'designer')" class="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px]">Assign Designer</button>`;
+            } else if (st === 'designing' && (isSalesOrAdmin || role === 'designer')) {
+                actionsHtml += `<button type="button" onclick="sendDesignApprovalTemplate(${order.id})" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px]">🎨 Send Final Design Approval Template</button>`;
+                actionsHtml += `<button type="button" onclick="approveDesignToProductionAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]">Approved → Move to Production</button>`;
+            } else if (st === 'design_approval_sent' && (isSalesOrAdmin || role === 'designer')) {
+                actionsHtml += `<button type="button" onclick="approveDesignToProductionAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]">✅ Customer Approved → Production</button>`;
+                actionsHtml += `<button type="button" onclick="sendDesignApprovalTemplate(${order.id})" class="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-[11px]">Resend Approval</button>`;
+            } else if (st === 'production' && (isSalesOrAdmin || role === 'production')) {
+                if (order.design_file_url) {
+                    actionsHtml += `<button type="button" onclick="openFilePreviewModal('${escapeHtml(order.design_file_url)}', '${escapeHtml(order.order_code)}_design', 'document')" class="px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-[11px]"><i class="fas fa-eye mr-1"></i>View Approved Design</button>`;
+                }
+                actionsHtml += `<button type="button" onclick="completeProductionAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-[11px]">🖨️ Printing Complete → Accounts</button>`;
+            } else if (st === 'accounts' && (isSalesOrAdmin || role === 'accounts')) {
+                actionsHtml += `<button type="button" onclick="openBillModal(${order.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-[11px]">🧾 Create Bill &amp; Move to Dispatch</button>`;
+            } else if (st === 'dispatch' && (isSalesOrAdmin || role === 'dispatch')) {
+                actionsHtml += `<span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-mono font-bold text-[10px]">Inv: ${escapeHtml(order.invoice_number || '-')} | Bill: ₹${order.final_bill_amount || 0} | Due: ₹${order.balance_due || 0}</span>`;
+                actionsHtml += `<button type="button" onclick="openDispatchModal(${order.id})" class="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px]">🚚 Dispatch / Complete Order</button>`;
+            } else if (st === 'completed' && isSalesOrAdmin) {
+                actionsHtml += `<span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[10px]">🎉 Delivered &amp; Completed</span>`;
+                actionsHtml += `<button type="button" onclick="openCreateOrderModal('${escapeHtml(currentPhone)}', '${escapeHtml(currentContactName)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">+ Repeat Order</button>`;
+            }
+
+            if (isSalesOrAdmin && !['completed', 'rejected'].includes(st) && st !== 'pending_approval') {
+                actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id}, 'designer')" title="Reassign Staff" class="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-[11px]"><i class="fas fa-user-pen"></i></button>`;
+            }
+            actionsHtml += `<button type="button" onclick="openOrderHistoryModal(${order.id})" title="View Stage Timeline" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-bold text-[11px]"><i class="fas fa-clock-rotate-left mr-1"></i>Timeline</button>`;
+
+            bar.innerHTML = `
+                <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span class="font-mono font-extrabold text-[11px] text-slate-900 bg-white px-2 py-0.5 rounded-lg border border-slate-200">${escapeHtml(order.order_code)}</span>
+                    <span class="font-bold text-slate-800 truncate max-w-[180px]" title="${escapeHtml(order.title)}">${escapeHtml(order.title)}</span>
+                    <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${meta.badge_class}">
+                        <i class="fas ${meta.icon} text-[9px]"></i>
+                        <span>${escapeHtml(meta.label)}</span>
+                    </span>
+                    ${assignee ? `<span class="text-[11px] font-semibold text-slate-600">${assignee}</span>` : ''}
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">${actionsHtml}</div>
+            `;
+        }
+
+        function openCreateOrderModal(phone = '', custName = '') {
+            document.getElementById('ord-phone').value = phone || currentPhone || '';
+            document.getElementById('ord-cust-name').value = custName || currentContactName || '';
+            document.getElementById('ord-title').value = '';
+            document.getElementById('ord-qty').value = '';
+            document.getElementById('ord-size').value = '';
+            document.getElementById('ord-est').value = '0';
+            document.getElementById('ord-reqs').value = '';
+            document.getElementById('ord-approve-now').checked = false;
+            document.getElementById('order-create-modal')?.classList.remove('hidden');
+        }
+        function closeCreateOrderModal() { document.getElementById('order-create-modal')?.classList.add('hidden'); }
+
+        async function handleCreateOrderSubmit(e) {
+            e.preventDefault();
+            const btn = document.getElementById('ord-create-btn');
+            if (btn) btn.disabled = true;
+            try {
+                const payload = {
+                    phone_number: document.getElementById('ord-phone').value.trim(),
+                    customer_name: document.getElementById('ord-cust-name').value.trim(),
+                    title: document.getElementById('ord-title').value.trim(),
+                    service_type: document.getElementById('ord-service').value,
+                    quantity: document.getElementById('ord-qty').value.trim(),
+                    size_specs: document.getElementById('ord-size').value.trim(),
+                    estimated_amount: Number(document.getElementById('ord-est').value || 0),
+                    priority: document.getElementById('ord-priority').value,
+                    due_date: document.getElementById('ord-due').value,
+                    requirements: document.getElementById('ord-reqs').value.trim(),
+                    approve_immediately: !!document.getElementById('ord-approve-now').checked
+                };
+                const res = await fetch('/api/dashboard/orders/create', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    closeCreateOrderModal();
+                    alert(`✅ ${data.message}`);
+                    await fetchData(true);
+                    if (activeTab === 'orders') fetchOrders();
+                } else {
+                    alert('❌ ' + (data.error || data.message || 'Could not create order'));
+                }
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function approveOrderAction(orderId, designerId = null) {
+            const res = await fetch('/api/dashboard/orders/approve', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: orderId, designer_id: designerId, notify_customer: true })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                alert(`✅ ${data.message}`);
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Could not approve order'));
+            }
+        }
+
+        async function rejectOrderAction(orderId) {
+            const reason = prompt('Enter reason for declining this order:', 'Declined after sales review');
+            if (reason === null) return;
+            const notify = confirm('Notify customer on WhatsApp about this rejection?');
+            const res = await fetch('/api/dashboard/orders/reject', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: orderId, reason, notify_customer: notify })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                alert('Order marked rejected.');
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Could not reject order'));
+            }
+        }
+
+        async function openAssignOrderModal(orderId, defaultRole = 'designer') {
+            document.getElementById('assign-order-id').value = String(orderId);
+            document.getElementById('assign-role').value = defaultRole;
+            if (!teamUsers || teamUsers.length === 0) await fetchTeamUsers();
+            populateAssignUserDropdown();
+            document.getElementById('order-assign-modal')?.classList.remove('hidden');
+        }
+        function closeAssignOrderModal() { document.getElementById('order-assign-modal')?.classList.add('hidden'); }
+
+        function populateAssignUserDropdown() {
+            const role = document.getElementById('assign-role')?.value || 'designer';
+            const sel = document.getElementById('assign-user-id');
+            if (!sel) return;
+            const list = (teamUsers || []).filter(u => u.role === role && u.is_active);
+            if (list.length === 0) {
+                sel.innerHTML = `<option value="">No active ${role} users found</option>`;
+                return;
+            }
+            sel.innerHTML = list.map(u => {
+                const statusTxt = u.is_free ? `🟢 Free (${u.active_order_count}/${u.max_concurrent_orders})` : `🔴 Busy (${u.active_order_count}/${u.max_concurrent_orders})`;
+                return `<option value="${u.id}">${escapeHtml(u.name)} — ${statusTxt}</option>`;
+            }).join('');
+        }
+
+        async function handleAssignOrderSubmit(e) {
+            e.preventDefault();
+            const payload = {
+                order_id: Number(document.getElementById('assign-order-id').value),
+                role: document.getElementById('assign-role').value,
+                user_id: Number(document.getElementById('assign-user-id').value),
+                move_stage: !!document.getElementById('assign-move-stage').checked,
+                notify_customer: !!document.getElementById('assign-notify-cust').checked
+            };
+            const res = await fetch('/api/dashboard/orders/assign', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                closeAssignOrderModal();
+                alert(`✅ ${data.message}`);
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Assignment failed'));
+            }
+        }
+
+        async function sendDesignApprovalTemplate(orderId) {
+            if (!confirm('Send Final Design Approval template (with Approve / Need Changes buttons) to customer on WhatsApp?')) return;
+            const res = await fetch('/api/dashboard/orders/send-design-approval', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: orderId })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                alert(`✅ ${data.message}`);
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Could not send design approval'));
+            }
+        }
+
+        async function approveDesignToProductionAction(orderId) {
+            if (!confirm('Confirm final design is approved and move order to Printing & Production? (Note: Chat will transfer to Production team.)')) return;
+            const res = await fetch('/api/dashboard/orders/approve-design', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: orderId, notes: 'Design approved — moved to Production' })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                const autoCount = data.order && Array.isArray(data.order.auto_assigned_next) ? data.order.auto_assigned_next.length : 0;
+                alert(`✅ ${data.message}${autoCount > 0 ? `\n✨ ${autoCount} queued waiting order(s) auto-assigned to free designer!` : ''}`);
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Could not move to production'));
+            }
+        }
+
+        async function completeProductionAction(orderId) {
+            const notes = prompt('Printing notes (optional):', 'Printing & finishing completed cleanly');
+            if (notes === null) return;
+            const res = await fetch('/api/dashboard/orders/production-complete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: orderId, notes, notify_customer: true })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                alert(`✅ ${data.message}`);
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Could not complete production'));
+            }
+        }
+
+        function openBillModal(orderId) {
+            const ord = (activeChatOrder && activeChatOrder.id === orderId) ? activeChatOrder : (allOrders || []).find(o => o.id === orderId);
+            document.getElementById('bill-order-id').value = String(orderId);
+            document.getElementById('bill-invoice-no').value = (ord && ord.invoice_number) ? ord.invoice_number : `INV-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${orderId}`;
+            const est = ord ? (ord.final_bill_amount || ord.estimated_amount || 0) : 0;
+            const adv = ord ? (ord.advance_paid || 0) : 0;
+            document.getElementById('bill-total').value = String(est);
+            document.getElementById('bill-advance').value = String(adv);
+            recalcBillBalance();
+            document.getElementById('order-bill-modal')?.classList.remove('hidden');
+        }
+        function closeBillModal() { document.getElementById('order-bill-modal')?.classList.add('hidden'); }
+        function recalcBillBalance() {
+            const tot = Number(document.getElementById('bill-total')?.value || 0);
+            const adv = Number(document.getElementById('bill-advance')?.value || 0);
+            const bal = Math.max(0, tot - adv);
+            const balEl = document.getElementById('bill-balance');
+            if (balEl) balEl.value = bal.toFixed(2);
+        }
+
+        async function handleSendBillSubmit(e) {
+            e.preventDefault();
+            const payload = {
+                order_id: Number(document.getElementById('bill-order-id').value),
+                invoice_number: document.getElementById('bill-invoice-no').value.trim(),
+                final_bill_amount: Number(document.getElementById('bill-total').value || 0),
+                advance_paid: Number(document.getElementById('bill-advance').value || 0),
+                balance_due: Number(document.getElementById('bill-balance').value || 0),
+                bill_status: document.getElementById('bill-status').value,
+                notes: document.getElementById('bill-notes').value.trim(),
+                notify_customer: !!document.getElementById('bill-notify-cust').checked
+            };
+            const res = await fetch('/api/dashboard/orders/send-bill', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                closeBillModal();
+                alert(`✅ ${data.message}`);
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Could not save bill'));
+            }
+        }
+
+        function openDispatchModal(orderId) {
+            const ord = (activeChatOrder && activeChatOrder.id === orderId) ? activeChatOrder : (allOrders || []).find(o => o.id === orderId);
+            document.getElementById('disp-order-id').value = String(orderId);
+            document.getElementById('disp-tracking').value = (ord && ord.dispatch_tracking) ? ord.dispatch_tracking : '';
+            document.getElementById('disp-address').value = (ord && ord.delivery_address) ? ord.delivery_address : '';
+            document.getElementById('disp-notes').value = '';
+            document.getElementById('order-dispatch-modal')?.classList.remove('hidden');
+        }
+        function closeDispatchModal() { document.getElementById('order-dispatch-modal')?.classList.add('hidden'); }
+
+        async function handleDispatchSubmit(e) {
+            e.preventDefault();
+            const markComplete = document.getElementById('disp-mark-complete')?.value === '1';
+            const payload = {
+                order_id: Number(document.getElementById('disp-order-id').value),
+                dispatch_tracking: document.getElementById('disp-tracking').value.trim(),
+                delivery_address: document.getElementById('disp-address').value.trim(),
+                notes: document.getElementById('disp-notes').value.trim(),
+                mark_complete: markComplete,
+                notify_customer: true
+            };
+            const res = await fetch('/api/dashboard/orders/dispatch-handover', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                closeDispatchModal();
+                alert(`✅ ${data.message}`);
+                await fetchData(true);
+                if (activeTab === 'orders') fetchOrders();
+            } else {
+                alert('❌ ' + (data.error || 'Could not update dispatch'));
+            }
+        }
+
+        async function openOrderHistoryModal(orderId) {
+            const modal = document.getElementById('order-history-modal');
+            const timeline = document.getElementById('order-history-timeline');
+            if (!modal || !timeline) return;
+            timeline.innerHTML = `<div class="p-6 text-center text-slate-400">Loading timeline...</div>`;
+            modal.classList.remove('hidden');
+
+            const res = await fetch(`/api/dashboard/orders/history?order_id=${orderId}`);
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                timeline.innerHTML = `<div class="p-4 text-red-600 font-bold">${escapeHtml(data.error || 'Failed to load history')}</div>`;
+                return;
+            }
+            const o = data.order || {};
+            document.getElementById('history-modal-title').textContent = `${o.order_code || 'Order'} — Stage Timeline`;
+            document.getElementById('history-modal-sub').textContent = `${o.title || ''} (${o.customer_name || ''})`;
+
+            const hist = data.history || [];
+            if (hist.length === 0) {
+                timeline.innerHTML = `<div class="p-4 text-slate-400 text-center">No stage events logged yet.</div>`;
+                return;
+            }
+            timeline.innerHTML = hist.map(h => `
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-extrabold text-slate-900">${escapeHtml((h.from_stage || 'start') + ' → ' + h.to_stage)}</span>
+                        <span class="text-[10px] font-mono text-slate-400">${escapeHtml(h.created_at || '')}</span>
+                    </div>
+                    <div class="text-[11px] text-slate-600">${escapeHtml(h.notes || h.action_type || '')}</div>
+                    <div class="text-[10px] text-slate-500 font-semibold">By: ${escapeHtml(h.actor_name || 'System')} (${escapeHtml(h.actor_role || 'system')})</div>
+                </div>
+            `).join('');
+        }
+        function closeOrderHistoryModal() { document.getElementById('order-history-modal')?.classList.add('hidden'); }
+
+        async function fetchOrders() {
+            try {
+                const res = await fetch('/api/dashboard/orders');
+                if (!res.ok) return;
+                const data = await res.json();
+                allOrders = data.orders || [];
+                ordersDesignersPool = data.free_designers || [];
+                renderOrdersPipeline(data.stage_counts || {});
+            } catch (err) {
+                console.error('Orders fetch error:', err);
+            }
+        }
+
+        function setOrdersStageFilter(stage) {
+            currentOrdersStageFilter = stage || 'all';
+            renderOrdersPipeline();
+        }
+
+        function openChatFromOrder(phone, name) {
+            switchTab('chats');
+            selectChat(phone, name, 'whatsapp');
+        }
+
+        function renderOrdersPipeline(stageCounts = null) {
+            const strip = document.getElementById('orders-designers-strip');
+            const badges = document.getElementById('orders-designers-badges');
+            const summaryEl = document.getElementById('orders-stage-summary');
+            const listEl = document.getElementById('orders-pipeline-list');
+            const role = currentUser?.role || 'sales';
+            const isSalesOrAdmin = (role === 'superadmin' || role === 'sales');
+
+            if (strip && badges) {
+                if (isSalesOrAdmin && ordersDesignersPool.length > 0) {
+                    strip.classList.remove('hidden');
+                    badges.innerHTML = ordersDesignersPool.map(d => `
+                        <span class="px-2.5 py-1 rounded-xl border text-[11px] font-bold ${d.is_free ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-amber-50 text-amber-800 border-amber-300'}">
+                            ${d.is_free ? '🟢 Free' : '🔴 Busy'}: ${escapeHtml(d.name)} (${d.active_order_count}/${d.max_concurrent_orders})
+                        </span>
+                    `).join('');
+                } else {
+                    strip.classList.add('hidden');
+                }
+            }
+
+            if (summaryEl) {
+                const stages = [
+                    { key: 'all', label: 'All Visible' },
+                    { key: 'pending_approval', label: 'Pending Approval' },
+                    { key: 'waiting_designer', label: 'Wait Designer' },
+                    { key: 'designing', label: 'Designing' },
+                    { key: 'design_approval_sent', label: 'Approval Sent' },
+                    { key: 'production', label: 'Production' },
+                    { key: 'accounts', label: 'Accounts' },
+                    { key: 'dispatch', label: 'Dispatch' },
+                    { key: 'completed', label: 'Completed' }
+                ];
+                summaryEl.innerHTML = stages.map(s => {
+                    const cnt = s.key === 'all' ? allOrders.length : allOrders.filter(o => o.stage === s.key).length;
+                    const active = currentOrdersStageFilter === s.key;
+                    return `<button type="button" onclick="setOrdersStageFilter('${s.key}')" class="px-3 py-1.5 rounded-xl font-bold border transition ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">${s.label} (${cnt})</button>`;
+                }).join('');
+            }
+
+            if (!listEl) return;
+            const visible = currentOrdersStageFilter === 'all'
+                ? allOrders
+                : allOrders.filter(o => o.stage === currentOrdersStageFilter);
+
+            if (visible.length === 0) {
+                listEl.innerHTML = `<div class="col-span-full p-8 text-center text-slate-400 text-xs">No printing orders visible in this stage for your role.</div>`;
+                return;
+            }
+
+            listEl.innerHTML = visible.map(o => {
+                const m = o.stage_meta || {};
+                let btns = `<button type="button" onclick="openChatFromOrder('${escapeHtml(o.phone_number)}', '${escapeHtml(o.customer_name)}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-comments mr-1"></i>Open Chat</button>`;
+                if (o.stage === 'pending_approval' && isSalesOrAdmin) {
+                    btns += `<button type="button" onclick="approveOrderAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">Approve &amp; Auto-Assign</button>`;
+                } else if (o.stage === 'waiting_designer' && isSalesOrAdmin) {
+                    btns += `<button type="button" onclick="openAssignOrderModal(${o.id}, 'designer')" class="px-2.5 py-1 rounded-lg bg-purple-600 text-white font-bold text-[11px]">Assign Designer</button>`;
+                } else if (o.stage === 'designing' && (isSalesOrAdmin || role === 'designer')) {
+                    btns += `<button type="button" onclick="sendDesignApprovalTemplate(${o.id})" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold text-[11px]">Send Design Approval</button>`;
+                } else if (o.stage === 'design_approval_sent' && (isSalesOrAdmin || role === 'designer')) {
+                    btns += `<button type="button" onclick="approveDesignToProductionAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold text-[11px]">Move to Production</button>`;
+                } else if (o.stage === 'production' && (isSalesOrAdmin || role === 'production')) {
+                    btns += `<button type="button" onclick="completeProductionAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 text-white font-bold text-[11px]">Complete Production</button>`;
+                } else if (o.stage === 'accounts' && (isSalesOrAdmin || role === 'accounts')) {
+                    btns += `<button type="button" onclick="openBillModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 text-white font-bold text-[11px]">Create &amp; Send Bill</button>`;
+                } else if (o.stage === 'dispatch' && (isSalesOrAdmin || role === 'dispatch')) {
+                    btns += `<button type="button" onclick="openDispatchModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-teal-600 text-white font-bold text-[11px]">Dispatch / Complete</button>`;
+                }
+                btns += `<button type="button" onclick="openOrderHistoryModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]">Timeline</button>`;
+
+                return `
+                    <div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2.5 text-xs">
+                        <div class="flex items-start justify-between gap-2">
+                            <div>
+                                <div class="flex items-center space-x-2">
+                                    <span class="font-mono font-extrabold text-slate-900">${escapeHtml(o.order_code)}</span>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${m.badge_class || 'bg-slate-100 text-slate-700'}">${escapeHtml(m.label || o.stage)}</span>
+                                </div>
+                                <h4 class="font-extrabold text-slate-900 text-sm mt-1">${escapeHtml(o.title)}</h4>
+                                <p class="text-[11px] text-slate-500">${escapeHtml(o.customer_name)} • <span class="font-mono">${escapeHtml(o.phone_number)}</span></p>
+                            </div>
+                            <div class="text-right font-mono text-[11px] text-slate-600">
+                                ${o.final_bill_amount > 0 ? `<div class="font-extrabold text-cyan-800">Bill: ₹${o.final_bill_amount}</div>` : (o.estimated_amount > 0 ? `<div>Est: ₹${o.estimated_amount}</div>` : '')}
+                                ${o.priority === 'urgent' ? `<span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-red-100 text-red-700">URGENT</span>` : ''}
+                            </div>
+                        </div>
+                        <div class="text-[11px] text-slate-600 space-y-0.5">
+                            <div><strong>Specs:</strong> ${escapeHtml(o.service_type)}${o.size_specs ? ' • ' + escapeHtml(o.size_specs) : ''}${o.quantity ? ' • Qty: ' + escapeHtml(o.quantity) : ''}</div>
+                            ${o.requirements ? `<div class="line-clamp-2 text-slate-500">${escapeHtml(o.requirements)}</div>` : ''}
+                            <div class="text-slate-500"><strong>Owner:</strong> ${escapeHtml(o.current_assignee_name || 'Sales / Unassigned')}</div>
+                        </div>
+                        <div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-200/70">${btns}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function fetchTeamUsers() {
+            try {
+                const res = await fetch('/api/dashboard/users');
+                if (!res.ok) return;
+                const data = await res.json();
+                teamUsers = data.users || [];
+                renderTeamUsers();
+            } catch (err) {
+                console.error('Team fetch error:', err);
+            }
+        }
+
+        function renderTeamUsers() {
+            const tbody = document.getElementById('team-users-tbody');
+            if (!tbody) return;
+            if (!teamUsers || teamUsers.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">No staff accounts found.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = teamUsers.map(u => {
+                const availPill = !u.is_active
+                    ? `<span class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 font-bold text-[10px]">Disabled</span>`
+                    : (u.is_free
+                        ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-[10px]">🟢 Free (${u.active_order_count}/${u.max_concurrent_orders})</span>`
+                        : `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-extrabold text-[10px]">🔴 Busy (${u.active_order_count}/${u.max_concurrent_orders})</span>`);
+                return `
+                    <tr>
+                        <td class="p-3">
+                            <div class="font-extrabold text-slate-900">${escapeHtml(u.name)}</div>
+                            <div class="text-[11px] font-mono text-slate-500">${escapeHtml(u.email)}</div>
+                        </td>
+                        <td class="p-3">
+                            <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 font-extrabold uppercase text-[10px]">${escapeHtml(u.role)}</span>
+                        </td>
+                        <td class="p-3">${availPill}</td>
+                        <td class="p-3 font-mono font-bold">${u.max_concurrent_orders}</td>
+                        <td class="p-3 text-right space-x-1">
+                            <button type="button" onclick="toggleUserAvailabilityAdmin(${u.id}, ${u.is_available ? 'true' : 'false'})" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]">${u.is_available ? 'Set Busy' : 'Set Free'}</button>
+                            <button type="button" onclick='openTeamUserModal(${JSON.stringify(u).replace(/'/g, "&#39;")})' class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px]">Edit</button>
+                            ${currentUser && Number(currentUser.id) !== Number(u.id) ? `<button type="button" onclick="deleteTeamUser(${u.id}, '${escapeHtml(u.name)}')" class="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-bold text-[11px]">Delete</button>` : ''}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function openTeamUserModal(userObj = null) {
+            document.getElementById('team-modal-title').textContent = userObj ? 'Edit Team Account' : 'Add Team Account';
+            document.getElementById('team-user-id').value = userObj ? String(userObj.id) : '';
+            document.getElementById('team-user-name').value = userObj ? (userObj.name || '') : '';
+            document.getElementById('team-user-email').value = userObj ? (userObj.email || '') : '';
+            document.getElementById('team-user-role').value = userObj ? (userObj.role || 'sales') : 'designer';
+            document.getElementById('team-user-pass').value = '';
+            document.getElementById('team-user-pass').required = !userObj;
+            document.getElementById('team-user-max').value = userObj ? String(userObj.max_concurrent_orders || 1) : '1';
+            document.getElementById('team-user-avail').checked = userObj ? !!userObj.is_available : true;
+            document.getElementById('team-user-active').checked = userObj ? !!userObj.is_active : true;
+            document.getElementById('team-user-modal')?.classList.remove('hidden');
+        }
+        function closeTeamUserModal() { document.getElementById('team-user-modal')?.classList.add('hidden'); }
+
+        async function handleTeamUserSubmit(e) {
+            e.preventDefault();
+            const uid = document.getElementById('team-user-id').value;
+            const payload = {
+                name: document.getElementById('team-user-name').value.trim(),
+                email: document.getElementById('team-user-email').value.trim(),
+                role: document.getElementById('team-user-role').value,
+                password: document.getElementById('team-user-pass').value,
+                max_concurrent_orders: Number(document.getElementById('team-user-max').value || 1),
+                is_available: !!document.getElementById('team-user-avail').checked,
+                is_active: !!document.getElementById('team-user-active').checked
+            };
+            const url = uid ? '/api/dashboard/users/update' : '/api/dashboard/users';
+            if (uid) payload.id = Number(uid);
+
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                closeTeamUserModal();
+                fetchTeamUsers();
+                if (Array.isArray(data.auto_assigned) && data.auto_assigned.length > 0) {
+                    alert(`✅ Account saved & auto-assigned ${data.auto_assigned.length} waiting order(s)!`);
+                }
+            } else {
+                alert('❌ ' + (data.error || 'Could not save user account'));
+            }
+        }
+
+        async function toggleUserAvailabilityAdmin(uid, currentAvail) {
+            const res = await fetch('/api/dashboard/users/update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: uid, is_available: !currentAvail })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                fetchTeamUsers();
+                if (Array.isArray(data.auto_assigned) && data.auto_assigned.length > 0) {
+                    alert(`✨ Marked Free and auto-assigned ${data.auto_assigned.length} waiting order(s)!`);
+                }
+            }
+        }
+
+        async function deleteTeamUser(uid, name) {
+            if (!confirm(`Delete team user "${name}"?`)) return;
+            const res = await fetch(`/api/dashboard/users?id=${uid}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                fetchTeamUsers();
+            } else {
+                alert('❌ ' + (data.error || 'Could not delete user'));
             }
         }

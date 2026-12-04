@@ -74,6 +74,10 @@
 
             /* Non-chat tab views fill remaining viewport and scroll cleanly */
             #view-analytics:not(.hidden),
+            #view-orders:not(.hidden),
+            #view-team:not(.hidden),
+            #view-calls:not(.hidden),
+            #view-catalog:not(.hidden),
             #view-testai:not(.hidden),
             #view-templates:not(.hidden),
             #view-bookings:not(.hidden),
@@ -161,34 +165,43 @@
                 <div id="mobile-nav-dropdown"
                      class="hidden absolute left-0 top-full mt-2 w-[min(16.5rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-5rem)] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100">
                     <div class="px-3.5 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Navigation</div>
-                    <button type="button" onclick="mobileNavGo('chats')" data-mnav="chats" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavGo('chats')" data-mnav="chats" data-roles="superadmin,sales,designer,production,accounts,dispatch" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-comments text-emerald-600 w-4 text-center"></i><span>Live Chats</span>
                     </button>
-                    <button type="button" onclick="mobileNavGo('analytics')" data-mnav="analytics" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavGo('orders')" data-mnav="orders" data-roles="superadmin,sales,designer,production,accounts,dispatch" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                        <i class="fas fa-boxes-stacked text-amber-600 w-4 text-center"></i><span>Orders Pipeline</span>
+                    </button>
+                    <button type="button" onclick="mobileNavGo('team')" data-mnav="team" data-roles="superadmin" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                        <i class="fas fa-users-gear text-violet-600 w-4 text-center"></i><span>Team &amp; Roles</span>
+                    </button>
+                    <button type="button" onclick="mobileNavGo('analytics')" data-mnav="analytics" data-roles="superadmin,sales" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-chart-pie text-emerald-600 w-4 text-center"></i><span>Analytics</span>
                     </button>
-                    <button type="button" onclick="mobileNavGo('templates')" data-mnav="templates" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavGo('templates')" data-mnav="templates" data-roles="superadmin,sales" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-layer-group text-blue-500 w-4 text-center"></i><span>Templates</span>
                     </button>
-                    <button type="button" onclick="mobileNavGo('testai')" data-mnav="testai" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavGo('testai')" data-mnav="testai" data-roles="superadmin,sales" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-wand-magic-sparkles text-emerald-600 w-4 text-center"></i><span>Test AI Live</span>
                     </button>
-                    <button type="button" onclick="mobileNavGo('webhooks')" data-mnav="webhooks" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavGo('webhooks')" data-mnav="webhooks" data-roles="superadmin" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-network-wired text-purple-500 w-4 text-center"></i><span>Webhooks</span>
                     </button>
-                    <button type="button" onclick="mobileNavGo('broadcast')" data-mnav="broadcast" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
-                        <i class="fas fa-bullhorn text-indigo-500 w-4 text-center"></i><span>Bulk Broadcast & Leads</span>
+                    <button type="button" onclick="mobileNavGo('broadcast')" data-mnav="broadcast" data-roles="superadmin,sales" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                        <i class="fas fa-bullhorn text-indigo-500 w-4 text-center"></i><span>Bulk Broadcast &amp; Leads</span>
                     </button>
-                    <button type="button" onclick="mobileNavGo('calls')" data-mnav="calls" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavGo('calls')" data-mnav="calls" data-roles="superadmin,sales" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-phone-volume text-emerald-600 w-4 text-center"></i><span>Cloud Calling</span>
                     </button>
-                    <button type="button" onclick="mobileNavGo('catalog')" data-mnav="catalog" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavGo('catalog')" data-mnav="catalog" data-roles="superadmin,sales" class="mnav-item w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-store text-amber-600 w-4 text-center"></i><span>Meta Catalog</span>
                     </button>
                     <div class="border-t border-slate-100 my-1"></div>
                     
-                    <button type="button" onclick="mobileNavSettings()" class="w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
+                    <button type="button" onclick="mobileNavSettings()" data-roles="superadmin" class="w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-slate-700 hover:bg-slate-50 transition">
                         <i class="fas fa-gear text-slate-500 w-4 text-center"></i><span>Settings &amp; API Keys</span>
+                    </button>
+                    <button type="button" onclick="closeMobileNav(); handleLogout();" class="w-full text-left px-3.5 py-2.5 flex items-center space-x-2.5 font-semibold text-red-600 hover:bg-red-50 transition">
+                        <i class="fas fa-right-from-bracket text-red-500 w-4 text-center"></i><span>Sign Out</span>
                     </button>
                     
                 </div>
@@ -199,51 +212,69 @@
             </div>
 
             <div class="min-w-0">
-                <h1 id="header-brand-title" class="font-extrabold text-[13px] sm:text-base md:text-lg text-slate-900 tracking-tight truncate">WhatsApp Business CRM & Marketing</h1>
+                <h1 id="header-brand-title" class="font-extrabold text-[13px] sm:text-base md:text-lg text-slate-900 tracking-tight truncate">printingtask CRM</h1>
             </div>
         </div>
 
         <!-- CENTER: DESKTOP NAVIGATION TABS -->
         <nav class="hidden md:flex items-center space-x-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200 text-xs font-semibold overflow-x-auto no-scrollbar max-w-full">
-            <button onclick="switchTab('chats')" id="tab-btn-chats" class="px-3.5 py-2 rounded-lg bg-white text-emerald-700 font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0">
+            <button onclick="switchTab('chats')" id="tab-btn-chats" data-roles="superadmin,sales,designer,production,accounts,dispatch" class="px-3 py-2 rounded-lg bg-white text-emerald-700 font-bold shadow-sm transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-comments text-emerald-600"></i><span>Live Chats</span>
             </button>
-            <button onclick="switchTab('analytics')" id="tab-btn-analytics" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+            <button onclick="switchTab('orders')" id="tab-btn-orders" data-roles="superadmin,sales,designer,production,accounts,dispatch" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+                <i class="fas fa-boxes-stacked text-amber-600"></i><span>Orders</span>
+            </button>
+            <button onclick="switchTab('team')" id="tab-btn-team" data-roles="superadmin" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+                <i class="fas fa-users-gear text-violet-600"></i><span>Team</span>
+            </button>
+            <button onclick="switchTab('analytics')" id="tab-btn-analytics" data-roles="superadmin,sales" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-chart-pie text-emerald-600"></i><span>Analytics</span>
             </button>
-            <button onclick="switchTab('templates')" id="tab-btn-templates" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+            <button onclick="switchTab('templates')" id="tab-btn-templates" data-roles="superadmin,sales" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-layer-group text-blue-500"></i><span>Templates</span>
             </button>
-            <button onclick="switchTab('testai')" id="tab-btn-testai" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
-                <i class="fas fa-wand-magic-sparkles text-emerald-600"></i><span>Test AI Live</span>
+            <button onclick="switchTab('testai')" id="tab-btn-testai" data-roles="superadmin,sales" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+                <i class="fas fa-wand-magic-sparkles text-emerald-600"></i><span>Test AI</span>
             </button>
-            <button onclick="switchTab('webhooks')" id="tab-btn-webhooks" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+            <button onclick="switchTab('webhooks')" id="tab-btn-webhooks" data-roles="superadmin" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-network-wired text-purple-500"></i><span>Webhooks</span>
             </button>
-            <button onclick="switchTab('broadcast')" id="tab-btn-broadcast" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
-                <i class="fas fa-bullhorn text-indigo-500"></i><span>Bulk Broadcast</span>
+            <button onclick="switchTab('broadcast')" id="tab-btn-broadcast" data-roles="superadmin,sales" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+                <i class="fas fa-bullhorn text-indigo-500"></i><span>Broadcast</span>
             </button>
-            <button onclick="switchTab('calls')" id="tab-btn-calls" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+            <button onclick="switchTab('calls')" id="tab-btn-calls" data-roles="superadmin,sales" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-phone-volume text-emerald-600"></i><span>Calls</span>
             </button>
-            <button onclick="switchTab('catalog')" id="tab-btn-catalog" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+            <button onclick="switchTab('catalog')" id="tab-btn-catalog" data-roles="superadmin,sales" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-store text-amber-600"></i><span>Catalog</span>
             </button>
-            <button onclick="openSettingsModal()" class="px-3.5 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
+            <button onclick="openSettingsModal()" id="tab-btn-settings" data-roles="superadmin" class="px-3 py-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-white/60 transition flex items-center space-x-1.5 flex-shrink-0">
                 <i class="fas fa-gear text-slate-500"></i><span>Settings</span>
             </button>
         </nav>
 
-        <!-- RIGHT: WALLET, SIMULATOR & REFRESH -->
+        <!-- RIGHT: USER PROFILE, AVAILABILITY, DB & REFRESH -->
         <div class="flex items-center space-x-1.5 sm:space-x-2 flex-shrink-0">
-            
-            <button onclick="openAddCustomerModal()" title="Add New Customer" class="flex items-center space-x-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
-                <i class="fas fa-user-plus"></i><span class="hidden lg:inline">Add Customer</span>
+            <span id="header-db-badge" class="hidden xl:inline-flex items-center px-2 py-1 rounded-lg text-[10px] font-mono font-bold bg-slate-100 text-slate-600 border border-slate-200" title="Active Database Engine">DB: --</span>
+            <div id="header-user-pill" class="hidden flex items-center space-x-1.5 bg-slate-100 border border-slate-200 rounded-xl px-2 py-1 text-xs">
+                <div class="hidden sm:flex flex-col text-right leading-tight pr-0.5 max-w-[110px]">
+                    <span id="header-user-name" class="font-extrabold text-slate-800 text-[11px] truncate">User</span>
+                    <span id="header-user-role" class="text-[9px] font-bold uppercase tracking-wider text-emerald-700 truncate">ROLE</span>
+                </div>
+                <button type="button" id="header-avail-btn" onclick="toggleMyAvailability()" title="Toggle Free / Busy availability for auto-assignment"
+                        class="px-2 py-1 rounded-lg text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 transition whitespace-nowrap">
+                    🟢 Free
+                </button>
+                <button type="button" onclick="handleLogout()" title="Sign Out" class="w-7 h-7 rounded-lg bg-white hover:bg-red-50 text-slate-500 hover:text-red-600 border border-slate-200 flex items-center justify-center transition">
+                    <i class="fas fa-right-from-bracket text-[11px]"></i>
+                </button>
+            </div>
+            <button onclick="openAddCustomerModal()" data-roles="superadmin,sales" title="Add New Customer" class="flex items-center space-x-1.5 px-2.5 sm:px-3 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">
+                <i class="fas fa-user-plus"></i><span class="hidden xl:inline">Add Customer</span>
             </button>
             <button onclick="fetchData(true)" title="Refresh" class="w-9 h-9 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
                 <i class="fas fa-rotate-right text-xs" id="refresh-icon"></i>
             </button>
-            
         </div>
     </header>
 
@@ -258,7 +289,7 @@
                 <div class="p-3 bg-white border-b border-slate-200 space-y-2 flex-shrink-0">
                     <div class="flex items-center justify-between">
                         <h2 class="text-xs font-extrabold text-slate-700 uppercase tracking-wider">Customer Inbox (<span id="chat-count">0</span>)</h2>
-                        <button onclick="clearAllData()" title="Clear all messages" class="text-xs text-slate-400 hover:text-red-500 p-1 transition">
+                        <button onclick="clearAllData()" data-roles="superadmin" title="Clear all messages" class="text-xs text-slate-400 hover:text-red-500 p-1 transition">
                             <i class="fas fa-trash-can"></i>
                         </button>
                     </div>
@@ -279,6 +310,19 @@
                             <span class="truncate">Eligible Free Promo</span>
                             <span id="badge-free-window-count" class="text-[10px] font-extrabold px-1.5 py-0.2 rounded-full bg-emerald-600 text-white flex-shrink-0">0</span>
                         </button>
+                    </div>
+
+                    <!-- ORDER STAGE FILTER PILLS (Visible for Sales & Superadmin) -->
+                    <div id="inbox-stage-filter-bar" class="hidden pt-1 flex items-center space-x-1 overflow-x-auto no-scrollbar text-[10px]">
+                        <button type="button" onclick="setStageFilter('all')" data-stage-filter="all" class="stage-filter-pill px-2 py-1 rounded-lg bg-slate-800 text-white font-bold flex-shrink-0">All Stages</button>
+                        <button type="button" onclick="setStageFilter('lead')" data-stage-filter="lead" class="stage-filter-pill px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold flex-shrink-0 hover:bg-slate-200">Lead</button>
+                        <button type="button" onclick="setStageFilter('pending_approval')" data-stage-filter="pending_approval" class="stage-filter-pill px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-bold flex-shrink-0 hover:bg-amber-100">Approval</button>
+                        <button type="button" onclick="setStageFilter('waiting_designer')" data-stage-filter="waiting_designer" class="stage-filter-pill px-2 py-1 rounded-lg bg-orange-50 text-orange-800 border border-orange-200 font-bold flex-shrink-0 hover:bg-orange-100">Wait Designer</button>
+                        <button type="button" onclick="setStageFilter('designing')" data-stage-filter="designing" class="stage-filter-pill px-2 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 font-bold flex-shrink-0 hover:bg-purple-100">Designing</button>
+                        <button type="button" onclick="setStageFilter('production')" data-stage-filter="production" class="stage-filter-pill px-2 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold flex-shrink-0 hover:bg-blue-100">Production</button>
+                        <button type="button" onclick="setStageFilter('accounts')" data-stage-filter="accounts" class="stage-filter-pill px-2 py-1 rounded-lg bg-cyan-50 text-cyan-800 border border-cyan-200 font-bold flex-shrink-0 hover:bg-cyan-100">Accounts</button>
+                        <button type="button" onclick="setStageFilter('dispatch')" data-stage-filter="dispatch" class="stage-filter-pill px-2 py-1 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 font-bold flex-shrink-0 hover:bg-teal-100">Dispatch</button>
+                        <button type="button" onclick="setStageFilter('completed')" data-stage-filter="completed" class="stage-filter-pill px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold flex-shrink-0 hover:bg-emerald-100">Done</button>
                     </div>
 
                     <!-- Free Promo Blast Quick Banner (Shows when Free Window filter is active) -->
@@ -411,10 +455,10 @@
                                 </button>
                                 <div class="border-t border-slate-100 my-1"></div>
 
-                                <button type="button" onclick="toggleSelectModeFromMenu()" class="w-full text-left px-3.5 py-2.5 hover:bg-red-50 text-slate-700 hover:text-red-600 flex items-center space-x-2.5 transition font-semibold">
+                                <button type="button" onclick="toggleSelectModeFromMenu()" data-roles="superadmin" class="w-full text-left px-3.5 py-2.5 hover:bg-red-50 text-slate-700 hover:text-red-600 flex items-center space-x-2.5 transition font-semibold">
                                     <i class="fas fa-trash-can text-red-500 text-sm w-4 text-center"></i><span>Delete Messages (Select)</span>
                                 </button>
-                                <button type="button" onclick="deleteChatFromMenu()" class="w-full text-left px-3.5 py-2.5 hover:bg-red-50 text-red-600 flex items-center space-x-2.5 transition font-semibold">
+                                <button type="button" id="menu-delete-chat-btn" data-roles="superadmin" onclick="deleteChatFromMenu()" class="w-full text-left px-3.5 py-2.5 hover:bg-red-50 text-red-600 flex items-center space-x-2.5 transition font-semibold">
                                     <i class="fas fa-trash-arrow-up text-red-600 text-sm w-4 text-center"></i><span>Delete Entire Chat</span>
                                 </button>
                             </div>
@@ -448,6 +492,9 @@
                         <span>One-Click Promo</span>
                     </button>
                 </div>
+
+                <!-- PRINTING WORKFLOW & STAGE ACTION BAR -->
+                <div id="chat-order-workflow-bar" class="hidden flex-shrink-0 px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs z-10"></div>
 
                 <!-- Messages Stream -->
                 <div id="messages-container" class="flex-1 min-h-0 p-3 sm:p-4 md:p-5 overflow-y-auto space-y-3 chat-light-bg scroll-smooth">
@@ -1339,6 +1386,82 @@
             <!-- Products Grid -->
             <div id="catalog-products-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
         </div>
+
+        <!-- VIEW 10: PRINTING ORDERS PIPELINE BOARD -->
+        <div id="view-orders" class="hidden bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 md:p-6 shadow-sm flex flex-col space-y-5 flex-1 min-h-0 overflow-y-auto">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                    <h2 class="text-base sm:text-lg font-extrabold text-slate-900 flex items-center space-x-2">
+                        <i class="fas fa-boxes-stacked text-amber-600"></i>
+                        <span>Printing Orders Pipeline</span>
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Track orders across Sales Approval → Designer → Production → Accounts → Dispatch → Completed.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="fetchOrders()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+                        <i class="fas fa-sync-alt mr-1"></i>Refresh Orders
+                    </button>
+                    <button type="button" onclick="openCreateOrderModal()" data-roles="superadmin,sales" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition">
+                        <i class="fas fa-plus mr-1"></i>New Printing Order
+                    </button>
+                </div>
+            </div>
+
+            <!-- Designer Availability & Queue Strip (Visible to Sales & Superadmin) -->
+            <div id="orders-designers-strip" class="hidden p-3.5 rounded-2xl bg-purple-50/70 border border-purple-200 space-y-2 text-xs">
+                <div class="font-extrabold text-purple-950 flex items-center justify-between">
+                    <span><i class="fas fa-pen-nib text-purple-600 mr-1.5"></i>Designer Live Availability (Auto-Assignment Pool)</span>
+                    <span class="text-[11px] text-purple-700 font-semibold">Orders auto-assign to Free Designers on Approval</span>
+                </div>
+                <div id="orders-designers-badges" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <!-- Stage Summary Filter Strip -->
+            <div id="orders-stage-summary" class="flex flex-wrap gap-2 text-xs"></div>
+
+            <!-- Orders List -->
+            <div id="orders-pipeline-list" class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                <div class="col-span-full p-8 text-center text-slate-400 text-xs">Loading orders pipeline...</div>
+            </div>
+        </div>
+
+        <!-- VIEW 11: TEAM & ROLES MANAGEMENT (Superadmin Only) -->
+        <div id="view-team" class="hidden bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 md:p-6 shadow-sm flex flex-col space-y-5 flex-1 min-h-0 overflow-y-auto">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                    <h2 class="text-base sm:text-lg font-extrabold text-slate-900 flex items-center space-x-2">
+                        <i class="fas fa-users-gear text-violet-600"></i>
+                        <span>Team Members, Department Roles &amp; Capacity</span>
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Manage Sales Executives, Designers, Production, Accounts, Dispatch &amp; Superadmin accounts.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="fetchTeamUsers()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+                        <i class="fas fa-sync-alt mr-1"></i>Refresh
+                    </button>
+                    <button type="button" onclick="openTeamUserModal()" class="px-3.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold shadow-sm transition">
+                        <i class="fas fa-user-plus mr-1"></i>Add Staff Account
+                    </button>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                            <th class="p-3">Staff Member</th>
+                            <th class="p-3">Department Role</th>
+                            <th class="p-3">Live Workload &amp; Status</th>
+                            <th class="p-3">Max Jobs</th>
+                            <th class="p-3 text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="team-users-tbody" class="divide-y divide-slate-100 bg-white">
+                        <tr><td colspan="5" class="p-6 text-center text-slate-400">Loading team accounts...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
     </main>
 
     <!-- FLOATING INCOMING / ACTIVE WHATSAPP CALL POPUP -->
@@ -1611,7 +1734,29 @@
                 <div>
                     <label class="block text-slate-700 font-bold mb-1">Template Message Content</label>
                     <textarea id="tpl-content" rows="4" placeholder="Hi {{name}}, your order has been dispatched..." required class="w-full bg-slate-50 text-slate-900 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500"></textarea>
-                    <p class="text-[11px] text-slate-500 mt-1">Tip: Use variables like <code class="text-blue-600 font-mono">{{name}}</code>, <code class="text-blue-600 font-mono">{{phone}}</code> for dynamic values.</p>
+                    <p class="text-[11px] text-slate-500 mt-1">Tip: Use variables like <code class="text-blue-600 font-mono">{{name}}</code>, <code class="text-blue-600 font-mono">{{order_code}}</code>, <code class="text-blue-600 font-mono">{{title}}</code>, <code class="text-blue-600 font-mono">{{invoice_number}}</code>.</p>
+                </div>
+                <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] font-bold text-indigo-900 mb-1">Workflow Stage Trigger (Optional)</label>
+                            <select id="tpl-stage-key" class="w-full bg-white text-slate-900 px-2.5 py-1.5 rounded-lg border border-indigo-200 text-xs">
+                                <option value="">None (Regular Template)</option>
+                                <option value="designing">Order Approved → Designing</option>
+                                <option value="design_approval_sent">Final Design Approval</option>
+                                <option value="production">Moved to Production</option>
+                                <option value="accounts">Accounts Bill &amp; Invoice</option>
+                                <option value="dispatch">Dispatch &amp; Bill Handover</option>
+                                <option value="completed">Order Completed</option>
+                            </select>
+                        </div>
+                        <div class="flex items-end pb-1">
+                            <label class="flex items-center space-x-2 cursor-pointer font-bold text-indigo-900">
+                                <input type="checkbox" id="tpl-is-approval" class="rounded text-indigo-600 focus:ring-0 w-4 h-4">
+                                <span>Mark as Final Approval Template</span>
+                            </label>
+                        </div>
+                    </div>
                 </div>
                 <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
                     <label class="flex items-center space-x-2 cursor-pointer font-bold text-emerald-900">
@@ -1894,6 +2039,50 @@
                     </div>
                 </div>
 
+                <div id="set-mysql-section" class="p-3.5 sm:p-4 bg-cyan-50/70 rounded-2xl border border-cyan-200 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                        <label class="block text-cyan-950 font-bold"><i class="fas fa-database text-cyan-700 mr-1"></i>Hostinger MySQL / Database Config</label>
+                        <span id="set-db-active-pill" class="text-[10px] bg-cyan-100 text-cyan-900 font-extrabold px-2 py-0.5 rounded-full">Active: --</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                            <label class="block text-slate-600 font-semibold mb-1">DB Driver</label>
+                            <select id="set-db-driver" class="w-full bg-white text-slate-900 px-2.5 py-2 rounded-xl border border-cyan-200 font-mono text-xs">
+                                <option value="sqlite">SQLite (Local Storage)</option>
+                                <option value="mysql">MySQL / MariaDB (Hostinger)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-slate-600 font-semibold mb-1">MySQL Host</label>
+                            <input type="text" id="set-db-host" placeholder="127.0.0.1" class="w-full bg-white text-slate-900 px-2.5 py-2 rounded-xl border border-cyan-200 font-mono"/>
+                        </div>
+                        <div>
+                            <label class="block text-slate-600 font-semibold mb-1">Port</label>
+                            <input type="text" id="set-db-port" placeholder="3306" class="w-full bg-white text-slate-900 px-2.5 py-2 rounded-xl border border-cyan-200 font-mono"/>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                            <label class="block text-slate-600 font-semibold mb-1">Database Name</label>
+                            <input type="text" id="set-db-name" placeholder="u862239114_whatsapp_bot" class="w-full bg-white text-slate-900 px-2.5 py-2 rounded-xl border border-cyan-200 font-mono"/>
+                        </div>
+                        <div>
+                            <label class="block text-slate-600 font-semibold mb-1">MySQL Username</label>
+                            <input type="text" id="set-db-user" placeholder="u862239114_..." class="w-full bg-white text-slate-900 px-2.5 py-2 rounded-xl border border-cyan-200 font-mono"/>
+                        </div>
+                        <div>
+                            <label class="block text-slate-600 font-semibold mb-1">MySQL Password</label>
+                            <input type="password" id="set-db-pass" placeholder="Enter MySQL password" class="w-full bg-white text-slate-900 px-2.5 py-2 rounded-xl border border-cyan-200 font-mono"/>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <button type="button" onclick="testMysqlConnection()" class="px-3 py-1.5 rounded-lg bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-[11px] transition">
+                            <i class="fas fa-plug mr-1"></i>Test MySQL Connection
+                        </button>
+                        <span id="set-db-test-result" class="text-[11px] font-semibold text-slate-600"></span>
+                    </div>
+                </div>
+
                 <div id="set-openrouter-section" class="hidden p-3.5 sm:p-4 bg-rose-50/70 rounded-2xl border border-rose-200 space-y-2.5">
                     <div class="flex flex-wrap items-center justify-between gap-1.5">
                         <label class="block text-rose-950 font-bold">OpenRouter Prompt-Injection Shield (Admin)</label>
@@ -1994,8 +2183,333 @@
         </div>
     </div>
 
+    <!-- ================= AUTH LOGIN OVERLAY ================= -->
+    <div id="auth-login-overlay" class="fixed inset-0 bg-slate-900/70 backdrop-blur-md z-[200] hidden flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5">
+            <div class="flex items-center space-x-3">
+                <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center text-2xl shadow-md">
+                    <i class="fas fa-print"></i>
+                </div>
+                <div>
+                    <h2 class="text-lg font-extrabold text-slate-900">printingtask Staff Login</h2>
+                    <p class="text-xs text-slate-500">Sign in to view your department chats &amp; printing orders</p>
+                </div>
+            </div>
+            <div id="login-error-box" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold"></div>
+            <form onsubmit="handleLoginSubmit(event)" class="space-y-3.5 text-xs">
+                <div>
+                    <label class="block text-slate-700 font-bold mb-1">Staff Email ID</label>
+                    <input type="email" id="login-email" required placeholder="e.g. admin@printingtask.com" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-emerald-500 text-sm"/>
+                </div>
+                <div>
+                    <label class="block text-slate-700 font-bold mb-1">Password</label>
+                    <input type="password" id="login-password" required placeholder="Enter password" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-emerald-500 text-sm"/>
+                </div>
+                <button type="submit" id="login-submit-btn" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-sm transition">
+                    <i class="fas fa-right-to-bracket mr-1.5"></i>Sign In to Workspace
+                </button>
+            </form>
+            <details class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-600">
+                <summary class="font-bold text-slate-700 cursor-pointer select-none">Default Role Logins (Tap to view / quick-fill)</summary>
+                <div class="mt-2 space-y-1.5 font-mono text-[10px]">
+                    <div class="flex justify-between items-center cursor-pointer hover:text-emerald-700" onclick="fillDemoLogin('admin@printingtask.com','Printingtask@634')"><span>Superadmin:</span><span>admin@printingtask.com / Printingtask@634</span></div>
+                    <div class="flex justify-between items-center cursor-pointer hover:text-emerald-700" onclick="fillDemoLogin('sales@printingtask.com','Sales@123')"><span>Sales Exec:</span><span>sales@printingtask.com / Sales@123</span></div>
+                    <div class="flex justify-between items-center cursor-pointer hover:text-emerald-700" onclick="fillDemoLogin('designer@printingtask.com','Designer@123')"><span>Designer:</span><span>designer@printingtask.com / Designer@123</span></div>
+                    <div class="flex justify-between items-center cursor-pointer hover:text-emerald-700" onclick="fillDemoLogin('production@printingtask.com','Prod@123')"><span>Production:</span><span>production@printingtask.com / Prod@123</span></div>
+                    <div class="flex justify-between items-center cursor-pointer hover:text-emerald-700" onclick="fillDemoLogin('accounts@printingtask.com','Accounts@123')"><span>Accounts:</span><span>accounts@printingtask.com / Accounts@123</span></div>
+                    <div class="flex justify-between items-center cursor-pointer hover:text-emerald-700" onclick="fillDemoLogin('dispatch@printingtask.com','Dispatch@123')"><span>Dispatch:</span><span>dispatch@printingtask.com / Dispatch@123</span></div>
+                </div>
+            </details>
+        </div>
+    </div>
+
+    <!-- ================= MODAL: CREATE PRINTING ORDER ================= -->
+    <div id="order-create-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+        <div class="bg-white border border-slate-200 rounded-2xl sm:rounded-3xl max-w-lg w-full p-4 sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center"><i class="fas fa-boxes-stacked"></i></div>
+                    <div>
+                        <h3 class="font-extrabold text-slate-900 text-base">Create Printing Order</h3>
+                        <p class="text-[11px] text-slate-500">Convert customer lead requirements into an order</p>
+                    </div>
+                </div>
+                <button type="button" onclick="closeCreateOrderModal()" class="text-slate-400 hover:text-slate-700 p-1"><i class="fas fa-times"></i></button>
+            </div>
+            <form onsubmit="handleCreateOrderSubmit(event)" class="space-y-3 mt-4 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Customer Phone *</label>
+                        <input type="text" id="ord-phone" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Customer Name</label>
+                        <input type="text" id="ord-cust-name" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Order Title / Job Description *</label>
+                    <input type="text" id="ord-title" required placeholder="e.g. 500 Glossy A3 Posters" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Service Type</label>
+                        <select id="ord-service" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                            <option value="Poster / Flyer">Poster / Flyer</option>
+                            <option value="Flex & Banner">Flex &amp; Banner</option>
+                            <option value="Visiting Cards">Visiting Cards</option>
+                            <option value="Wedding / Shadi Cards">Wedding / Shadi Cards</option>
+                            <option value="Bill Book / Letterhead">Bill Book / Letterhead</option>
+                            <option value="Document Printing">Document Printing</option>
+                            <option value="Custom Packaging">Custom Packaging</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Quantity</label>
+                        <input type="text" id="ord-qty" placeholder="e.g. 500 pcs" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Size / Material</label>
+                        <input type="text" id="ord-size" placeholder="e.g. 12x18 / 300gsm" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Est. Amount (₹)</label>
+                        <input type="number" id="ord-est" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Priority</label>
+                        <select id="ord-priority" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                            <option value="normal">Normal</option>
+                            <option value="urgent">Urgent / Rush</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Due Date</label>
+                        <input type="date" id="ord-due" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Printing Requirements &amp; Notes</label>
+                    <textarea id="ord-reqs" rows="2" placeholder="Colors, text details, design instructions..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"></textarea>
+                </div>
+                <div class="p-3 rounded-xl bg-purple-50 border border-purple-200 space-y-2">
+                    <label class="flex items-center space-x-2 cursor-pointer font-bold text-purple-950">
+                        <input type="checkbox" id="ord-approve-now" class="rounded text-purple-600 w-4 h-4">
+                        <span>Approve immediately &amp; Auto-Assign Free Designer (notify customer)</span>
+                    </label>
+                    <p class="text-[11px] text-purple-700">Leave unchecked if you want Sales / Admin approval first before moving chat to Designer.</p>
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeCreateOrderModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">Cancel</button>
+                    <button type="submit" id="ord-create-btn" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">Create Order</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL: MANUAL ASSIGN STAFF ================= -->
+    <div id="order-assign-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-2.5 sm:p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 class="font-extrabold text-slate-900 text-base">Assign Order to Staff</h3>
+                <button type="button" onclick="closeAssignOrderModal()" class="text-slate-400 hover:text-slate-700 p-1"><i class="fas fa-times"></i></button>
+            </div>
+            <form onsubmit="handleAssignOrderSubmit(event)" class="space-y-3 text-xs">
+                <input type="hidden" id="assign-order-id"/>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Department Role</label>
+                    <select id="assign-role" onchange="populateAssignUserDropdown()" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                        <option value="designer">Designer</option>
+                        <option value="production">Production</option>
+                        <option value="accounts">Accounts</option>
+                        <option value="dispatch">Dispatch</option>
+                        <option value="sales">Sales Executive</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Select Team Member</label>
+                    <select id="assign-user-id" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"></select>
+                </div>
+                <label class="flex items-center space-x-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" id="assign-move-stage" checked class="rounded text-emerald-600 w-4 h-4">
+                    <span>Move order stage &amp; switch chat visibility to this role</span>
+                </label>
+                <label class="flex items-center space-x-2 cursor-pointer font-bold text-slate-700">
+                    <input type="checkbox" id="assign-notify-cust" checked class="rounded text-emerald-600 w-4 h-4">
+                    <span>Notify customer on WhatsApp (for Designer assignment)</span>
+                </label>
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeAssignOrderModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">Cancel</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold">Assign Staff</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL: ACCOUNTS BILL & INVOICE ================= -->
+    <div id="order-bill-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-2.5 sm:p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div class="flex items-center space-x-2">
+                    <div class="w-8 h-8 rounded-xl bg-cyan-50 text-cyan-600 flex items-center justify-center"><i class="fas fa-file-invoice-dollar"></i></div>
+                    <h3 class="font-extrabold text-slate-900 text-base">Generate Bill &amp; Move to Dispatch</h3>
+                </div>
+                <button type="button" onclick="closeBillModal()" class="text-slate-400 hover:text-slate-700 p-1"><i class="fas fa-times"></i></button>
+            </div>
+            <form onsubmit="handleSendBillSubmit(event)" class="space-y-3 text-xs">
+                <input type="hidden" id="bill-order-id"/>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Invoice / Bill Number</label>
+                    <input type="text" id="bill-invoice-no" required placeholder="INV-2026-001" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Total Bill (₹)</label>
+                        <input type="number" id="bill-total" step="0.01" required oninput="recalcBillBalance()" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Advance (₹)</label>
+                        <input type="number" id="bill-advance" step="0.01" value="0" oninput="recalcBillBalance()" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Balance (₹)</label>
+                        <input type="number" id="bill-balance" step="0.01" class="w-full px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200 font-mono font-bold"/>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Payment Status</label>
+                    <select id="bill-status" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                        <option value="unpaid">Unpaid (Collect on Delivery)</option>
+                        <option value="partial">Partial Advance Paid</option>
+                        <option value="paid">Fully Paid</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Accounts Note</label>
+                    <input type="text" id="bill-notes" placeholder="Optional billing note" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                </div>
+                <label class="flex items-center space-x-2 cursor-pointer font-bold text-cyan-900">
+                    <input type="checkbox" id="bill-notify-cust" checked class="rounded text-cyan-600 w-4 h-4">
+                    <span>Send Bill Template to customer WhatsApp &amp; hand over to Dispatch</span>
+                </label>
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeBillModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">Cancel</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-bold">Save Bill &amp; Move to Dispatch</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL: DISPATCH & ORDER COMPLETION ================= -->
+    <div id="order-dispatch-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-2.5 sm:p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div class="flex items-center space-x-2">
+                    <div class="w-8 h-8 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center"><i class="fas fa-truck-fast"></i></div>
+                    <h3 class="font-extrabold text-slate-900 text-base">Dispatch &amp; Bill Handover</h3>
+                </div>
+                <button type="button" onclick="closeDispatchModal()" class="text-slate-400 hover:text-slate-700 p-1"><i class="fas fa-times"></i></button>
+            </div>
+            <form onsubmit="handleDispatchSubmit(event)" class="space-y-3 text-xs">
+                <input type="hidden" id="disp-order-id"/>
+                <input type="hidden" id="disp-mark-complete" value="0"/>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Courier Tracking / Counter Handover Details *</label>
+                    <input type="text" id="disp-tracking" required placeholder="e.g. Handed to Raju / DTDC #829103" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Delivery Address (Optional)</label>
+                    <input type="text" id="disp-address" placeholder="Shop / delivery location" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Dispatch Notes</label>
+                    <input type="text" id="disp-notes" placeholder="Bill copy enclosed / cash collected" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                </div>
+                <div class="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeDispatchModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">Cancel</button>
+                    <button type="submit" onclick="document.getElementById('disp-mark-complete').value='0'" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold">Send Bill &amp; Dispatch Notice</button>
+                    <button type="submit" onclick="document.getElementById('disp-mark-complete').value='1'" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">Deliver &amp; Complete Order</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ================= MODAL: ORDER STAGE AUDIT HISTORY ================= -->
+    <div id="order-history-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-2.5 sm:p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-3">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div>
+                    <h3 id="history-modal-title" class="font-extrabold text-slate-900 text-base">Order Stage Timeline</h3>
+                    <p id="history-modal-sub" class="text-[11px] text-slate-500">Audit trail across departments</p>
+                </div>
+                <button type="button" onclick="closeOrderHistoryModal()" class="text-slate-400 hover:text-slate-700 p-1"><i class="fas fa-times"></i></button>
+            </div>
+            <div id="order-history-timeline" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 text-xs pr-1"></div>
+        </div>
+    </div>
+
+    <!-- ================= MODAL: ADD / EDIT TEAM STAFF USER ================= -->
+    <div id="team-user-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[120] hidden flex items-center justify-center p-2.5 sm:p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 id="team-modal-title" class="font-extrabold text-slate-900 text-base">Add Team Account</h3>
+                <button type="button" onclick="closeTeamUserModal()" class="text-slate-400 hover:text-slate-700 p-1"><i class="fas fa-times"></i></button>
+            </div>
+            <form onsubmit="handleTeamUserSubmit(event)" class="space-y-3 text-xs">
+                <input type="hidden" id="team-user-id"/>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Full Name *</label>
+                    <input type="text" id="team-user-name" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"/>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Email ID *</label>
+                        <input type="email" id="team-user-email" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Department Role *</label>
+                        <select id="team-user-role" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                            <option value="sales">Sales Executive</option>
+                            <option value="designer">Designer</option>
+                            <option value="production">Production</option>
+                            <option value="accounts">Accounts</option>
+                            <option value="dispatch">Dispatch</option>
+                            <option value="superadmin">Superadmin</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Password <span class="text-slate-400 font-normal">(blank keeps current on edit)</span></label>
+                        <input type="password" id="team-user-pass" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Max Concurrent Jobs</label>
+                        <input type="number" id="team-user-max" min="1" value="1" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-mono"/>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-4 pt-1">
+                    <label class="flex items-center space-x-2 cursor-pointer font-bold text-slate-700">
+                        <input type="checkbox" id="team-user-avail" checked class="rounded text-emerald-600 w-4 h-4">
+                        <span>Currently Free / Available</span>
+                    </label>
+                    <label class="flex items-center space-x-2 cursor-pointer font-bold text-slate-700">
+                        <input type="checkbox" id="team-user-active" checked class="rounded text-emerald-600 w-4 h-4">
+                        <span>Account Active</span>
+                    </label>
+                </div>
+                <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeTeamUserModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold">Cancel</button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold">Save Staff Account</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261203-large-files-preview"></script>
+    <script src="/static/app.js?v=20261204-roles-workflow"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT
