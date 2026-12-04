@@ -872,6 +872,7 @@ function deleteChatFromMenu() {
                     if (freeBadge) freeBadge.innerText = freeCount;
                     if (allBadge) allBadge.innerText = `(${allConversations.length})`;
                     if (bannerCount) bannerCount.innerText = freeCount;
+                    if (typeof updateBroadcastContactsCount === 'function') updateBroadcastContactsCount();
 
                     updateStageFilterCounts();
                     filterConversations();
@@ -3281,6 +3282,8 @@ function deleteChatFromMenu() {
             // Switch to bulk broadcast tab & Quick Static mode so numbers input is visible
             switchTab('broadcast');
             if (typeof switchCampaignMode === 'function') switchCampaignMode('static');
+            const metaSel = document.getElementById('broadcast-meta-template-select');
+            if (metaSel) metaSel.value = '';
             // Put numbers in textarea
             const input = document.getElementById('broadcast-numbers-input');
             if (input) {
@@ -4596,6 +4599,7 @@ function deleteChatFromMenu() {
         function handleBroadcastNumbersInput() {
             const input = document.getElementById('broadcast-numbers-input');
             const badge = document.getElementById('broadcast-number-badge');
+            const freeBadge = document.getElementById('broadcast-free-eligible-badge');
             if (!input || !badge) return;
             const valid = parseBroadcastNumbers(input.value);
             badge.innerText = `${valid.length} valid number${valid.length === 1 ? '' : 's'}`;
@@ -4603,6 +4607,20 @@ function deleteChatFromMenu() {
                 badge.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800';
             } else {
                 badge.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700';
+            }
+            if (freeBadge) {
+                const freeSet = new Set(
+                    (allConversations || [])
+                        .filter(c => c.free_window_active && c.phone_number)
+                        .map(c => String(c.phone_number).replace(/[^0-9]/g, ''))
+                );
+                const freeMatched = valid.filter(v => freeSet.has(v)).length;
+                if (valid.length > 0 && freeMatched > 0) {
+                    freeBadge.innerText = `🟢 ${freeMatched} Free 24h Window (₹0)`;
+                    freeBadge.classList.remove('hidden');
+                } else {
+                    freeBadge.classList.add('hidden');
+                }
             }
         }
 
@@ -4632,6 +4650,10 @@ function deleteChatFromMenu() {
             if (el && allConversations) {
                 el.innerText = allConversations.length;
             }
+            const freeEl = document.getElementById('broadcast-free-window-count');
+            if (freeEl && allConversations) {
+                freeEl.innerText = allConversations.filter(c => c.free_window_active).length;
+            }
         }
 
         function loadExistingContactsToBroadcast() {
@@ -4639,11 +4661,29 @@ function deleteChatFromMenu() {
                 alert('No existing conversations found to import.');
                 return;
             }
+            if (typeof switchCampaignMode === 'function') switchCampaignMode('static');
             const existingNumbers = allConversations.map(c => c.phone_number).filter(Boolean);
             const input = document.getElementById('broadcast-numbers-input');
             if (input) {
-                const current = input.value ? input.value + '\n' : '';
-                input.value = current + existingNumbers.join('\n');
+                const existingSet = new Set(parseBroadcastNumbers(input.value));
+                existingNumbers.forEach(p => existingSet.add(String(p).replace(/[^0-9]/g, '')));
+                input.value = Array.from(existingSet).join('\n');
+                handleBroadcastNumbersInput();
+            }
+        }
+
+        function loadFreeWindowContactsToBroadcast() {
+            const activeEligible = (allConversations || []).filter(c => c.free_window_active && c.phone_number);
+            if (activeEligible.length === 0) {
+                alert('No customers currently have an active 🟢 24-hour free window.');
+                return;
+            }
+            if (typeof switchCampaignMode === 'function') switchCampaignMode('static');
+            const metaSel = document.getElementById('broadcast-meta-template-select');
+            if (metaSel) metaSel.value = '';
+            const input = document.getElementById('broadcast-numbers-input');
+            if (input) {
+                input.value = activeEligible.map(c => c.phone_number).join('\n');
                 handleBroadcastNumbersInput();
             }
         }
@@ -4711,6 +4751,7 @@ function deleteChatFromMenu() {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
+                        numbers: validNumbers,
                         phone_numbers: validNumbers,
                         recipient_names: directoryNames,
                         message: message,
@@ -4742,10 +4783,15 @@ function deleteChatFromMenu() {
                 }
 
                 let logsHtml = `<div class="text-emerald-600 font-bold">✅ Completed: ${data.sent} sent, ${data.failed} failed.</div>`;
-                data.results.forEach(r => {
-                    const icon = r.status === 'sent' || r.status === 'simulated' ? '✅' : '❌';
-                    const color = r.status === 'sent' || r.status === 'simulated' ? 'text-slate-700' : 'text-rose-600 font-bold';
-                    logsHtml += `<div class="${color}">${icon} +${r.phone}: ${r.status}${r.error ? ` (${r.error})` : ''}</div>`;
+                (data.results || []).forEach(r => {
+                    const ok = r.status === 'sent' || r.status === 'simulated';
+                    const icon = ok ? '✅' : '❌';
+                    const color = ok ? 'text-slate-700' : 'text-rose-600 font-bold';
+                    const modeTag = r.delivery_mode === 'free_window_text'
+                        ? '🟢 Free 24h (₹0)'
+                        : (r.delivery_mode === 'meta_template' ? '📋 Meta Template' : (r.delivery_mode === 'simulated' ? '🧪 Simulated' : '📝 Free-Text'));
+                    const errTxt = r.error ? ` — ${escapeHtml(r.error)}` : '';
+                    logsHtml += `<div class="${color}">${icon} +${escapeHtml(r.phone)}: ${escapeHtml(r.status)} [${modeTag}]${errTxt}</div>`;
                 });
                 logBox.innerHTML = logsHtml;
 
@@ -5263,7 +5309,7 @@ function deleteChatFromMenu() {
                     const hasVar = (t.body_text || '').includes('{{1}}') ? '1' : '0';
                     return `<option value="${escapeHtml(t.name)}|${escapeHtml(t.language || 'en_US')}|${hasVar}">✅ ${escapeHtml(t.name)} (${escapeHtml(t.language || 'en_US')} • ${escapeHtml(t.category || 'TEMPLATE')})</option>`;
                 }).join('');
-                sel.innerHTML = opts + '<option value="">-- None (Send free-text below — only delivers if 24h window open) --</option>';
+                sel.innerHTML = '<option value="">-- Free-Text Message Below (₹0 inside 24h Free Window) --</option>' + opts;
             } catch (_) {}
         }
 

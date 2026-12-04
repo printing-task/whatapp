@@ -904,6 +904,9 @@
                     <p class="text-xs text-slate-500 mt-0.5">Upload client lists, generate AI-tailored WhatsApp messages for each business, and broadcast at scale</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <button type="button" onclick="loadFreeWindowContactsToBroadcast()" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold transition flex items-center space-x-1.5" title="Load only customers who messaged in the last 24h (100% Free ₹0 promo)">
+                        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0"></span><span>Import Free 24h Window (<span id="broadcast-free-window-count">0</span>)</span>
+                    </button>
                     <button type="button" onclick="loadExistingContactsToBroadcast()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition flex items-center space-x-1.5">
                         <i class="fas fa-users text-slate-500"></i><span>Import Active Chats (<span id="broadcast-contacts-count">0</span>)</span>
                     </button>
@@ -1153,7 +1156,10 @@
                                 <i class="fas fa-phone text-emerald-600"></i>
                                 <span>Recipients Phone Numbers</span>
                             </label>
-                            <span id="broadcast-number-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700">0 valid numbers</span>
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span id="broadcast-free-eligible-badge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">0 in Free 24h Window</span>
+                                <span id="broadcast-number-badge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700">0 valid numbers</span>
+                            </div>
                         </div>
                         <p class="text-[11px] text-slate-500">Paste numbers separated by newlines or commas (e.g. 918103976748 or +91 98765 43210). 10-digit numbers auto-prefix with 91.</p>
                         <textarea id="broadcast-numbers-input" oninput="handleBroadcastNumbersInput()" rows="4" placeholder="918103976748&#10;917803872080&#10;+91 98765 43210" class="w-full text-xs font-mono p-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white resize-y"></textarea>
@@ -1193,8 +1199,9 @@
                                 <button type="button" onclick="populateBroadcastMetaTemplates()" class="text-[10px] font-bold text-emerald-700 hover:underline">Refresh</button>
                             </div>
                             <select id="broadcast-meta-template-select" class="w-full text-xs bg-white border border-emerald-300 rounded-lg px-2.5 py-1.5 font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500">
-                                <option value="">-- None (Send free-text below — only delivers if 24h window open) --</option>
+                                <option value="">-- Free-Text Message Below (₹0 inside 24h Free Window) --</option>
                             </select>
+                            <p class="text-[10px] text-emerald-700">Contacts with an active 🟢 24h Free Window automatically receive your message below at ₹0 cost. Meta Template is used as fallback for expired/cold numbers.</p>
                         </div>
 
                         <textarea id="broadcast-message-input" rows="5" placeholder="Type your broadcast message here...&#10;&#10;Tip: To keep it natural, avoid spamming links on every turn! Send website links only when users ask." class="w-full text-xs p-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white resize-y"></textarea>
@@ -2697,7 +2704,7 @@
     </div>
 
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261204-order-controls"></script>
+    <script src="/static/app.js?v=20261204-bulk-fix"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT

@@ -90,6 +90,7 @@ function sendMetaWhatsAppMessage($recipient, $text, $token, $phoneId) {
     if (empty($token) || empty($phoneId)) return [false, "Missing Token or Phone ID"];
 
     $cleanTo = preg_replace('/[^0-9]/', '', $recipient);
+    if (strlen($cleanTo) === 10) $cleanTo = '91' . $cleanTo;
     $url = "https://graph.facebook.com/v21.0/{$phoneId}/messages";
     $payload = json_encode([
         "messaging_product" => "whatsapp",
@@ -112,7 +113,7 @@ function sendMetaWhatsAppMessage($recipient, $text, $token, $phoneId) {
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
-    return [($httpCode === 200), $response];
+    return [($httpCode >= 200 && $httpCode < 300), $response];
 }
 
 // 4B. Send Official Meta Approved Template Message (Required for Upfront / Outside 24h Window)
@@ -122,6 +123,7 @@ function sendMetaWhatsAppTemplate($recipient, $templateName, $languageCode, $bod
     }
 
     $cleanTo = preg_replace('/[^0-9]/', '', $recipient);
+    if (strlen($cleanTo) === 10) $cleanTo = '91' . $cleanTo;
     $url = "https://graph.facebook.com/v21.0/{$phoneId}/messages";
     $templateObj = [
         "name" => $templateName,
@@ -1042,6 +1044,7 @@ if (strpos($uri, '/api/dashboard/bulk-send') !== false) {
 
     foreach ($recipients as $r) {
         $phone = preg_replace('/[^0-9]/', '', is_array($r) ? ($r['phone'] ?? '') : $r);
+        if (strlen($phone) === 10) $phone = '91' . $phone;
         $name = is_array($r) ? ($r['name'] ?? 'Customer') : 'Customer';
         if (empty($phone)) continue;
 
@@ -1060,8 +1063,8 @@ if (strpos($uri, '/api/dashboard/bulk-send') !== false) {
         if ($success) $sentCount++; else $failedCount++;
 
         if ($db) {
-            $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, ?, ?, 'outbound', 'broadcast', ?, ?)");
-            $stmt->execute([$phone, 'Support Broadcast', $personalized, $success ? 'sent' : 'failed', $apiResponse]);
+            $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, sent_by_user_id, sent_by_role) VALUES (?, ?, ?, 'outbound', 'broadcast', ?, ?, ?, ?)");
+            $stmt->execute([$phone, 'Support Broadcast', $personalized, $success ? 'sent' : 'failed', $apiResponse, (int)$currentUser['id'], $currentUser['role']]);
         }
     }
 
@@ -1078,7 +1081,7 @@ if (strpos($uri, '/api/dashboard/broadcast-promo') !== false) {
     }
     $body = getJsonInput();
     $messageText = trim($body['message'] ?? '');
-    $targetPhones = $body['phones'] ?? [];
+    $targetPhones = $body['phones'] ?? ($body['phone_numbers'] ?? []);
     $sendViaMeta = isset($body['send_via_meta']) ? (bool)$body['send_via_meta'] : true;
 
     if (empty($messageText)) {
@@ -1102,25 +1105,37 @@ if (strpos($uri, '/api/dashboard/broadcast-promo') !== false) {
 
     $sent = 0;
     $failed = 0;
+    $results = [];
     foreach ($targetPhones as $tp) {
         $cleanPhone = preg_replace('/[^0-9]/', '', $tp);
+        if (strlen($cleanPhone) === 10) $cleanPhone = '91' . $cleanPhone;
         if (empty($cleanPhone)) continue;
 
+        $resolvedText = wfResolveMessagePlaceholders($db, $cleanPhone, $messageText, '', null, $currentUser);
         $success = false;
+        $res = '';
         if ($sendViaMeta && $metaToken && $phoneId) {
-            list($success, $res) = sendMetaWhatsAppMessage($cleanPhone, $messageText, $metaToken, $phoneId);
-        } else {
+            list($success, $res) = sendMetaWhatsAppMessage($cleanPhone, $resolvedText, $metaToken, $phoneId);
+        } elseif (!$sendViaMeta) {
             $success = true;
+            $res = 'Simulated / local send';
+        } else {
+            $res = 'Missing Meta Token or Phone Number ID';
         }
 
         if ($success) $sent++; else $failed++;
         if ($db) {
-            $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status) VALUES (?, 'Promotional Offer', ?, 'outbound', 'broadcast', ?)")
-               ->execute([$cleanPhone, $messageText, $success ? 'sent' : 'failed']);
+            $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, sent_by_user_id, sent_by_role) VALUES (?, 'Promotional Offer', ?, 'outbound', 'broadcast', ?, ?, ?, ?)")
+               ->execute([$cleanPhone, $resolvedText, $success ? 'sent' : 'failed', $res, (int)$currentUser['id'], $currentUser['role']]);
         }
+        $results[] = [
+            "phone" => $cleanPhone,
+            "status" => $sendViaMeta ? ($success ? 'sent' : 'failed') : 'simulated',
+            "api_response" => $res
+        ];
     }
 
-    echo json_encode(["success" => true, "sent_count" => $sent, "failed_count" => $failed]);
+    echo json_encode(["success" => true, "sent_count" => $sent, "failed_count" => $failed, "results" => $results]);
     exit;
 }
 
@@ -1499,6 +1514,43 @@ if (strpos($uri, '/api/dashboard/ai-personalize-campaign') !== false) {
     exit;
 }
 
+function isPhoneInFree24hWindow($db, $phone) {
+    if (!$db || empty($phone)) return false;
+    $clean = dbNormalizePhone($phone);
+    if ($clean === '') return false;
+    try {
+        $st = $db->prepare("SELECT expiration_timestamp FROM meta_conversations WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? ORDER BY expiration_timestamp DESC LIMIT 1");
+        $st->execute([$clean, $phone]);
+        $exp = (int)$st->fetchColumn();
+        return $exp > time();
+    } catch (Exception $e) {
+        return false;
+    }
+}
+
+function parseMetaBroadcastError($rawResponse, $inFreeWindow = false) {
+    if (!is_string($rawResponse) || trim($rawResponse) === '') {
+        return 'Unknown delivery error';
+    }
+    $decoded = json_decode($rawResponse, true);
+    if (!is_array($decoded) || empty($decoded['error'])) {
+        return substr(trim($rawResponse), 0, 180);
+    }
+    $err = $decoded['error'];
+    $code = (int)($err['code'] ?? 0);
+    $msg = trim((string)($err['error_user_msg'] ?? ($err['message'] ?? 'Meta API Error')));
+    if ($code === 131047) {
+        return '24h window expired — select an approved Meta Template to message this contact.';
+    }
+    if ($code === 131042) {
+        return 'Meta billing/payment issue — paid template requires payment method on Meta (contacts inside 24h free window send free via text).';
+    }
+    if ($code === 132000 || $code === 132001) {
+        return "Meta template parameter/name mismatch: {$msg}";
+    }
+    return ($code > 0 ? "Meta #{$code}: " : '') . $msg;
+}
+
 // Route 19: Broadcast & Campaign Execution (/api/dashboard/broadcast)
 if (strpos($uri, '/api/dashboard/broadcast') !== false) {
     if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
@@ -1507,110 +1559,169 @@ if (strpos($uri, '/api/dashboard/broadcast') !== false) {
         exit;
     }
     $body = getJsonInput();
-    $personalized = $body['personalized_messages'] ?? [];
-    $numbers = $body['numbers'] ?? [];
-    $genericMsg = trim($body['message'] ?? '');
+    $personalized = is_array($body['personalized_messages'] ?? null) ? $body['personalized_messages'] : [];
+    $numbers = $body['numbers'] ?? ($body['phone_numbers'] ?? ($body['phones'] ?? ($body['recipients'] ?? [])));
+    if (!is_array($numbers)) $numbers = [];
+
+    $genericMsg = trim((string)($body['message'] ?? ''));
     $sendViaMeta = isset($body['send_via_meta']) ? (bool)$body['send_via_meta'] : true;
-    $addAsLeads = isset($body['add_as_leads']) || isset($body['save_leads']);
-    $leadSource = trim($body['lead_source'] ?? 'Bulk Broadcast');
+    $addAsLeads = !empty($body['add_as_leads']) || !empty($body['save_leads']);
+    $forceTemplate = !empty($body['force_template']);
+    $leadSource = trim((string)($body['lead_source'] ?? 'Bulk Broadcast'));
 
     $metaToken = $env['WHATSAPP_TOKEN'] ?? '';
     $phoneId = $env['WHATSAPP_PHONE_NUMBER_ID'] ?? '';
-    $templateName = trim($body['template_name'] ?? '');
-    $templateLang = trim($body['template_language'] ?? 'en_US');
-    $templateParams = $body['template_params'] ?? [];
+    $templateName = trim((string)($body['template_name'] ?? ''));
+    $templateLang = trim((string)($body['template_language'] ?? 'en_US'));
+    $templateParams = is_array($body['template_params'] ?? null) ? $body['template_params'] : [];
+    $recipNames = is_array($body['recipient_names'] ?? null) ? $body['recipient_names'] : [];
+    $hasVar = !empty($body['template_has_var']);
+
+    // Build unified targets list from either personalized_messages or numbers/phone_numbers
+    $targets = [];
+    if (!empty($personalized)) {
+        foreach ($personalized as $item) {
+            if (!is_array($item)) continue;
+            $phone = preg_replace('/[^0-9]/', '', (string)($item['phone'] ?? ''));
+            if (strlen($phone) === 10) $phone = '91' . $phone;
+            if (empty($phone)) continue;
+
+            $rawMsg = trim((string)($item['message'] ?? $genericMsg));
+            $itemTpl = trim((string)($item['template_name'] ?? $templateName));
+            if ($rawMsg === '' && $itemTpl === '') continue;
+
+            $targets[] = [
+                'phone' => $phone,
+                'name' => trim((string)($item['name'] ?? 'Customer')) ?: 'Customer',
+                'raw_msg' => $rawMsg,
+                'template_name' => $itemTpl,
+                'template_language' => trim((string)($item['template_language'] ?? $templateLang)) ?: 'en_US',
+                'template_params' => is_array($item['template_params'] ?? null) ? $item['template_params'] : $templateParams,
+                'category' => trim((string)($item['category'] ?? '')),
+                'area' => trim((string)($item['area'] ?? '')),
+                'sender_label' => 'Campaign Outreach',
+            ];
+        }
+    } elseif (!empty($numbers) && ($genericMsg !== '' || $templateName !== '')) {
+        $seen = [];
+        foreach ($numbers as $rawEntry) {
+            $rawPhone = is_array($rawEntry) ? ($rawEntry['phone'] ?? '') : (string)$rawEntry;
+            $phone = preg_replace('/[^0-9]/', '', $rawPhone);
+            if (strlen($phone) === 10) $phone = '91' . $phone;
+            if (empty($phone) || isset($seen[$phone])) continue;
+            $seen[$phone] = true;
+
+            $recipName = is_array($rawEntry) && !empty($rawEntry['name'])
+                ? trim((string)$rawEntry['name'])
+                : trim((string)($recipNames[$phone] ?? ($recipNames[$rawPhone] ?? ($recipNames['+' . $phone] ?? 'Customer'))));
+            if ($recipName === '') $recipName = 'Customer';
+            $itemParams = !empty($templateParams) ? $templateParams : ($hasVar ? [$recipName] : []);
+
+            $targets[] = [
+                'phone' => $phone,
+                'name' => $recipName,
+                'raw_msg' => $genericMsg,
+                'template_name' => $templateName,
+                'template_language' => $templateLang ?: 'en_US',
+                'template_params' => $itemParams,
+                'category' => '',
+                'area' => '',
+                'sender_label' => 'Support Broadcast',
+            ];
+        }
+    }
+
+    if (empty($targets)) {
+        http_response_code(400);
+        echo json_encode([
+            "success" => false,
+            "error" => "No valid recipients or message content provided."
+        ]);
+        exit;
+    }
 
     $sent = 0;
     $failed = 0;
     $results = [];
 
-    if (!empty($personalized)) {
-        foreach ($personalized as $item) {
-            $phone = preg_replace('/[^0-9]/', '', $item['phone'] ?? '');
-            $msg = trim($item['message'] ?? '');
-            $name = trim($item['name'] ?? 'Customer');
-            $itemTpl = trim($item['template_name'] ?? $templateName);
-            $itemLang = trim($item['template_language'] ?? $templateLang);
-            $itemParams = $item['template_params'] ?? $templateParams;
-            if (empty($phone) || (empty($msg) && empty($itemTpl))) continue;
+    foreach ($targets as $t) {
+        $phone = $t['phone'];
+        $recipName = $t['name'];
+        $resolvedMsg = $t['raw_msg'] !== ''
+            ? wfResolveMessagePlaceholders($db, $phone, $t['raw_msg'], $recipName, null, $currentUser)
+            : '';
+        $itemTpl = $t['template_name'];
+        $inFreeWindow = isPhoneInFree24hWindow($db, $phone);
 
+        $success = false;
+        $res = '';
+        $errMsg = '';
+        $deliveryMode = 'simulated';
+
+        if (!$sendViaMeta) {
+            $success = true;
+            $deliveryMode = 'simulated';
+            $res = 'Simulated / local send';
+        } elseif (empty($metaToken) || empty($phoneId)) {
             $success = false;
-            $res = '';
-            if ($sendViaMeta && $metaToken && $phoneId) {
-                if (!empty($itemTpl)) {
-                    list($success, $res) = sendMetaWhatsAppTemplate($phone, $itemTpl, $itemLang, $itemParams, $metaToken, $phoneId);
-                    if (empty($msg)) $msg = "📋 [Template: {$itemTpl}]";
-                } else {
-                    list($success, $res) = sendMetaWhatsAppMessage($phone, $msg, $metaToken, $phoneId);
-                }
-            } else {
-                $success = true;
-                $res = 'Simulated / local send';
-            }
-
-            if ($success) $sent++; else $failed++;
-
-            if ($db) {
-                $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status) VALUES (?, 'Campaign Outreach', ?, 'outbound', 'broadcast', ?)")
-                   ->execute([$phone, $msg, $success ? 'sent' : 'failed']);
-
-                if ($addAsLeads) {
-                    $bCat = trim($item['category'] ?? '');
-                    $bArea = trim($item['area'] ?? '');
-                    $db->prepare("INSERT INTO leads (phone_number, customer_name, business_name, category, area, source, status, last_messaged_at) VALUES (?, ?, ?, ?, ?, ?, 'Contacted', CURRENT_TIMESTAMP)")
-                       ->execute([$phone, $name, $name, $bCat, $bArea, $leadSource]);
-                }
-            }
-
-            $results[] = [
-                "phone" => $phone,
-                "status" => $success ? "sent" : "failed",
-                "api_response" => $res
-            ];
-        }
-    } elseif (!empty($numbers) && (!empty($genericMsg) || !empty($templateName))) {
-        $recipNames = $body['recipient_names'] ?? [];
-        $hasVar = !empty($body['template_has_var']);
-        foreach ($numbers as $rawPhone) {
-            $phone = preg_replace('/[^0-9]/', '', $rawPhone);
-            if (strlen($phone) === 10) $phone = '91' . $phone;
-            if (empty($phone)) continue;
-
-            $recipName = trim($recipNames[$phone] ?? ($recipNames[$rawPhone] ?? 'Customer'));
-            $itemParams = !empty($templateParams) ? $templateParams : ($hasVar ? [$recipName] : []);
-            $loggedMsg = !empty($templateName) ? ("📋 [Template: {$templateName}]" . ($genericMsg ? " - {$genericMsg}" : "")) : $genericMsg;
-
+            $deliveryMode = 'unconfigured';
+            $errMsg = 'Meta WhatsApp Token or Phone Number ID not configured in Settings.';
+            $res = $errMsg;
+        } elseif ($inFreeWindow && $resolvedMsg !== '' && !$forceTemplate) {
+            // Prioritize 100% ₹0 free-text whenever recipient has an active 24h free window
+            $deliveryMode = 'free_window_text';
+            list($success, $res) = sendMetaWhatsAppMessage($phone, $resolvedMsg, $metaToken, $phoneId);
+            if (!$success) $errMsg = parseMetaBroadcastError($res, true);
+        } elseif ($itemTpl !== '') {
+            $deliveryMode = 'meta_template';
+            list($success, $res) = sendMetaWhatsAppTemplate($phone, $itemTpl, $t['template_language'], $t['template_params'], $metaToken, $phoneId);
+            if (!$success) $errMsg = parseMetaBroadcastError($res, $inFreeWindow);
+        } elseif ($resolvedMsg !== '') {
+            $deliveryMode = 'free_text';
+            list($success, $res) = sendMetaWhatsAppMessage($phone, $resolvedMsg, $metaToken, $phoneId);
+            if (!$success) $errMsg = parseMetaBroadcastError($res, $inFreeWindow);
+        } else {
             $success = false;
-            $res = '';
-            if ($sendViaMeta && $metaToken && $phoneId) {
-                if (!empty($templateName)) {
-                    list($success, $res) = sendMetaWhatsAppTemplate($phone, $templateName, $templateLang, $itemParams, $metaToken, $phoneId);
-                } else {
-                    list($success, $res) = sendMetaWhatsAppMessage($phone, $genericMsg, $metaToken, $phoneId);
-                }
-            } else {
-                $success = true;
-                $res = 'Simulated / local send';
-            }
-
-            if ($success) $sent++; else $failed++;
-
-            if ($db) {
-                $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload) VALUES (?, 'Support Broadcast', ?, 'outbound', 'broadcast', ?, ?)")
-                   ->execute([$phone, $loggedMsg, $success ? 'sent' : 'failed', $res]);
-
-                if ($addAsLeads) {
-                    $db->prepare("INSERT INTO leads (phone_number, customer_name, source, status, last_messaged_at) VALUES (?, ?, ?, 'Contacted', CURRENT_TIMESTAMP)")
-                       ->execute([$phone, $recipName, $leadSource]);
-                }
-            }
-
-            $results[] = [
-                "phone" => $phone,
-                "status" => $success ? "sent" : "failed",
-                "api_response" => $res
-            ];
+            $deliveryMode = 'empty';
+            $errMsg = 'Message text or Meta template is required.';
         }
+
+        if ($success) $sent++; else $failed++;
+
+        $loggedMsg = ($deliveryMode === 'meta_template' && $itemTpl !== '')
+            ? ("📋 [Template: {$itemTpl}]" . ($resolvedMsg !== '' ? " - {$resolvedMsg}" : ''))
+            : $resolvedMsg;
+
+        $msgId = null;
+        if ($db) {
+            $mStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, raw_payload, sent_by_user_id, sent_by_role) VALUES (?, ?, ?, 'outbound', 'broadcast', ?, ?, ?, ?)");
+            $mStmt->execute([
+                $phone,
+                $t['sender_label'],
+                $loggedMsg,
+                $success ? 'sent' : 'failed',
+                is_string($res) ? $res : json_encode($res),
+                (int)$currentUser['id'],
+                $currentUser['role']
+            ]);
+            $msgId = (int)$db->lastInsertId();
+
+            if ($addAsLeads) {
+                $db->prepare("INSERT INTO leads (phone_number, customer_name, business_name, category, area, source, status, last_messaged_at) VALUES (?, ?, ?, ?, ?, ?, 'Contacted', CURRENT_TIMESTAMP)")
+                   ->execute([$phone, $recipName, $recipName, $t['category'], $t['area'], $leadSource]);
+            }
+        }
+
+        $results[] = [
+            "phone" => $phone,
+            "name" => $recipName,
+            "message_id" => $msgId,
+            "status" => $sendViaMeta ? ($success ? "sent" : "failed") : "simulated",
+            "free_window" => $inFreeWindow,
+            "delivery_mode" => $deliveryMode,
+            "error" => $success ? "" : $errMsg,
+            "api_response" => $res
+        ];
     }
 
     echo json_encode([
