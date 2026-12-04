@@ -1568,22 +1568,8 @@ function wfBuildRuleBasedAiReply($userPrompt, $latestOrder = null) {
         }
     }
 
-    // 3. Explicit Order Status / Tracking / Bill / Delivery Inquiry
-    if ($isAskingStatus || ($hasOrder && preg_match('/\b(order update|order progress|order track)\b/i', $p))) {
-        if ($hasOrder) {
-            return wfBuildOrderStatusSummary($latestOrder, $lang);
-        }
-        if ($lang === 'hi') {
-            return "📦 अभी तक आपका कोई कन्फर्म ऑर्डर हमारे सिस्टम में नहीं बना है।\n\nकृपया बताएं आपको क्या प्रिंट करवाना है (साइज और क्वांटिटी के साथ) ताकि हमारी सेल्स टीम आपका ऑर्डर शुरू कर सके!";
-        }
-        if ($lang === 'hinglish') {
-            return "📦 Abhi aapka koi confirmed order system me create nahi hua hai.\n\nKripya apna printing ka kaam, size aur quantity batayein taaki hamari Sales team aapka order start kar sake!";
-        }
-        return "📦 You don't have a confirmed printing order in our system yet.\n\nPlease share what you'd like to print (item, size, quantity, and deadline) so our Sales Executive can create your order!";
-    }
-
-    // 4. Edit / Change request on an active order
-    if ($isActiveOrder && preg_match('/\b(change|changes|edit|modify|correction|badalna|add more|increase|reduce|update specs|update qty|galat|fix)\b/iu', $p)) {
+    // 3. Edit / Change request on an active order (evaluated BEFORE status check so phrases like 'mistake in my order' match here!)
+    if ($isActiveOrder && preg_match('/\b(change|changes|edit|modify|correction|mistake|wrong|issue|problem|damage|defect|badalna|add more|increase|reduce|update specs|update qty|galat|galti|sahi nahi|fix|spelling)\b/iu', $p)) {
         $itemLabel = wfFormatOrderItemLabel($latestOrder);
         $code = $latestOrder['order_code'];
         if ($lang === 'hi') {
@@ -1595,7 +1581,7 @@ function wfBuildRuleBasedAiReply($userPrompt, $latestOrder = null) {
         return "✏️ *Got it!* We can help update your ongoing order *{$code}* (*{$itemLabel}*).\n\nPlease reply with the exact changes needed (updated quantity, size, text, colors, or billing details), and our team will update it right away!";
     }
 
-    // 4B. Post-completion correction request (1-hour correction window vs locked)
+    // 3B. Post-completion correction request (1-hour correction window vs locked)
     if ($hasOrder && $stage === 'completed' && preg_match('/\b(change|changes|edit|modify|correction|mistake|wrong|issue|problem|damage|defect|galat|galti|sahi nahi|badalna|fix|spelling)\b/iu', $p)) {
         $custName = trim((string)($latestOrder['customer_name'] ?? 'Customer')) ?: 'Customer';
         $itemLabel = wfFormatOrderItemLabel($latestOrder);
@@ -1618,6 +1604,20 @@ function wfBuildRuleBasedAiReply($userPrompt, $latestOrder = null) {
             return "ℹ️ *{$custName}* ji, order *{$code}* (*{$itemLabel}*) ko 1 ghante se zyada ho gaya hai, isliye yeh completed order lock ho chuka hai aur edit nahi ho sakta.\n\nAgar aapko updated ya *naya print order* chahiye, toh details batayein — hamare Sales Executive turant naya order create kar denge!";
         }
         return "ℹ️ *Hi {$custName},* completed order *{$code}* (*{$itemLabel}*) has passed our *1-hour correction window* and is now locked.\n\nIf you need an updated print or a *new printing order*, just share your specs and our *Sales Executive* will create a fresh order for you right away!";
+    }
+
+    // 4. Explicit Order Status / Tracking / Bill / Delivery Inquiry
+    if ($isAskingStatus || ($hasOrder && preg_match('/\b(order update|order progress|order track)\b/i', $p))) {
+        if ($hasOrder) {
+            return wfBuildOrderStatusSummary($latestOrder, $lang);
+        }
+        if ($lang === 'hi') {
+            return "📦 अभी तक आपका कोई कन्फर्म ऑर्डर हमारे सिस्टम में नहीं बना है।\n\nकृपया बताएं आपको क्या प्रिंट करवाना है (साइज और क्वांटिटी के साथ) ताकि हमारी सेल्स टीम आपका ऑर्डर शुरू कर सके!";
+        }
+        if ($lang === 'hinglish') {
+            return "📦 Abhi aapka koi confirmed order system me create nahi hua hai.\n\nKripya apna printing ka kaam, size aur quantity batayein taaki hamari Sales team aapka order start kar sake!";
+        }
+        return "📦 You don't have a confirmed printing order in our system yet.\n\nPlease share what you'd like to print (item, size, quantity, and deadline) so our Sales Executive can create your order!";
     }
 
     // 5. Human agent escalation
