@@ -312,17 +312,24 @@
                         </button>
                     </div>
 
-                    <!-- ORDER STAGE FILTER PILLS (Visible for Sales & Superadmin) -->
-                    <div id="inbox-stage-filter-bar" class="hidden pt-1 flex items-center space-x-1 overflow-x-auto no-scrollbar text-[10px]">
-                        <button type="button" onclick="setStageFilter('all')" data-stage-filter="all" class="stage-filter-pill px-2 py-1 rounded-lg bg-slate-800 text-white font-bold flex-shrink-0">All Stages</button>
-                        <button type="button" onclick="setStageFilter('lead')" data-stage-filter="lead" class="stage-filter-pill px-2 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold flex-shrink-0 hover:bg-slate-200">Lead</button>
-                        <button type="button" onclick="setStageFilter('pending_approval')" data-stage-filter="pending_approval" class="stage-filter-pill px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-bold flex-shrink-0 hover:bg-amber-100">Approval</button>
-                        <button type="button" onclick="setStageFilter('waiting_designer')" data-stage-filter="waiting_designer" class="stage-filter-pill px-2 py-1 rounded-lg bg-orange-50 text-orange-800 border border-orange-200 font-bold flex-shrink-0 hover:bg-orange-100">Wait Designer</button>
-                        <button type="button" onclick="setStageFilter('designing')" data-stage-filter="designing" class="stage-filter-pill px-2 py-1 rounded-lg bg-purple-50 text-purple-800 border border-purple-200 font-bold flex-shrink-0 hover:bg-purple-100">Designing</button>
-                        <button type="button" onclick="setStageFilter('production')" data-stage-filter="production" class="stage-filter-pill px-2 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold flex-shrink-0 hover:bg-blue-100">Production</button>
-                        <button type="button" onclick="setStageFilter('accounts')" data-stage-filter="accounts" class="stage-filter-pill px-2 py-1 rounded-lg bg-cyan-50 text-cyan-800 border border-cyan-200 font-bold flex-shrink-0 hover:bg-cyan-100">Accounts</button>
-                        <button type="button" onclick="setStageFilter('dispatch')" data-stage-filter="dispatch" class="stage-filter-pill px-2 py-1 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 font-bold flex-shrink-0 hover:bg-teal-100">Dispatch</button>
-                        <button type="button" onclick="setStageFilter('completed')" data-stage-filter="completed" class="stage-filter-pill px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold flex-shrink-0 hover:bg-emerald-100">Done</button>
+                    <!-- ORDER STAGE FILTER DROPDOWN (Visible for Sales & Superadmin) -->
+                    <div id="inbox-stage-filter-bar" class="hidden pt-1 flex items-center space-x-2">
+                        <label for="inbox-stage-filter-select" class="text-[11px] font-bold text-slate-500 flex items-center space-x-1 flex-shrink-0">
+                            <i class="fas fa-filter text-emerald-600 text-[10px]"></i>
+                            <span>Stage:</span>
+                        </label>
+                        <select id="inbox-stage-filter-select" onchange="setStageFilter(this.value)"
+                                class="flex-1 min-w-0 bg-slate-50 text-xs font-bold text-slate-700 px-2.5 py-1.5 rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500 focus:bg-white cursor-pointer transition">
+                            <option value="all">All Stages</option>
+                            <option value="lead">🔵 Lead (New Inquiry)</option>
+                            <option value="pending_approval">🟡 Approval (Pending)</option>
+                            <option value="waiting_designer">🟠 Wait Designer</option>
+                            <option value="designing">🎨 Designing &amp; Approval</option>
+                            <option value="production">🖨️ Production (Printing)</option>
+                            <option value="accounts">💳 Accounts (Billing)</option>
+                            <option value="dispatch">🚚 Dispatch (Delivery)</option>
+                            <option value="completed">✅ Done (Completed)</option>
+                        </select>
                     </div>
 
                     <!-- Free Promo Blast Quick Banner (Shows when Free Window filter is active) -->
@@ -2509,7 +2516,7 @@
     </div>
 
     <!-- External Modular Application Script -->
-    <script src="/static/app.js?v=20261204-roles-workflow"></script>
+    <script src="/static/app.js?v=20261204-stage-dropdown"></script>
 
     <!-- ================================================================
          UI PATCH SCRIPT

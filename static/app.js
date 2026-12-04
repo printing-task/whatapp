@@ -111,12 +111,14 @@ function applyRoleBasedUI() {
     });
 
     const stageFilterBar = document.getElementById('inbox-stage-filter-bar');
+    const stageSel = document.getElementById('inbox-stage-filter-select');
     if (stageFilterBar) {
         if (role === 'superadmin' || role === 'sales') {
             stageFilterBar.classList.remove('hidden');
         } else {
             stageFilterBar.classList.add('hidden');
             currentStageFilter = 'all';
+            if (stageSel) stageSel.value = 'all';
         }
     }
 
@@ -869,6 +871,7 @@ function deleteChatFromMenu() {
                     if (allBadge) allBadge.innerText = `(${allConversations.length})`;
                     if (bannerCount) bannerCount.innerText = freeCount;
 
+                    updateStageFilterCounts();
                     filterConversations();
 
                     // Update active conversation free window UI & auto-deselect if chat moved out of role stage
@@ -2985,16 +2988,41 @@ function deleteChatFromMenu() {
             filterConversations();
         }
 
-        function setStageFilter(stage) {
-            currentStageFilter = stage || 'all';
-            document.querySelectorAll('.stage-filter-pill').forEach(el => {
-                const key = el.getAttribute('data-stage-filter');
-                if (key === currentStageFilter) {
-                    el.classList.add('ring-2', 'ring-slate-800');
-                } else {
-                    el.classList.remove('ring-2', 'ring-slate-800');
+        function updateStageFilterCounts() {
+            const sel = document.getElementById('inbox-stage-filter-select');
+            if (!sel) return;
+            const convs = allConversations || [];
+            const labels = {
+                all: 'All Stages',
+                lead: '🔵 Lead (New Inquiry)',
+                pending_approval: '🟡 Approval (Pending)',
+                waiting_designer: '🟠 Wait Designer',
+                designing: '🎨 Designing & Approval',
+                production: '🖨️ Production (Printing)',
+                accounts: '💳 Accounts (Billing)',
+                dispatch: '🚚 Dispatch (Delivery)',
+                completed: '✅ Done (Completed)'
+            };
+            const counts = { all: convs.length, lead: 0, pending_approval: 0, waiting_designer: 0, designing: 0, production: 0, accounts: 0, dispatch: 0, completed: 0 };
+            convs.forEach(c => {
+                const ord = c.active_order;
+                if (!ord || ord.stage === 'lead') { counts.lead++; return; }
+                if (ord.stage === 'designing' || ord.stage === 'design_approval_sent') { counts.designing++; return; }
+                if (counts[ord.stage] !== undefined) counts[ord.stage]++;
+            });
+            Array.from(sel.options).forEach(opt => {
+                if (labels[opt.value]) {
+                    opt.textContent = `${labels[opt.value]} (${counts[opt.value] || 0})`;
                 }
             });
+        }
+
+        function setStageFilter(stage) {
+            currentStageFilter = stage || 'all';
+            const sel = document.getElementById('inbox-stage-filter-select');
+            if (sel && sel.value !== currentStageFilter) {
+                sel.value = currentStageFilter;
+            }
             filterConversations();
         }
 
