@@ -733,6 +733,7 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
     }
 
     // Case 2: Role is 'ai' -> AI generates agent response; otherwise logged-in human role
+    $customerNameHint = trim($body['customer_name'] ?? ($body['name'] ?? ($body['sender_name'] ?? '')));
     $replyBody = $msgText;
     $engineUsed = null;
     $latencyMs = 0;
@@ -742,6 +743,7 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
         list($replyBody, $engineUsed, $latencyMs) = generateAiReply($msgText, $groqKey, $groqModel);
         $senderName = "Support Agent (AI)";
     } else {
+        $replyBody = wfResolveMessagePlaceholders($db, $recipient, $replyBody, $customerNameHint, $activeOrder, $currentUser);
         $sentByUserId = (int)$currentUser['id'];
         $sentByRole = $currentUser['role'];
         $senderName = "{$currentUser['name']} (" . ucfirst($currentUser['role']) . ")";
@@ -1045,11 +1047,7 @@ if (strpos($uri, '/api/dashboard/bulk-send') !== false) {
         $name = is_array($r) ? ($r['name'] ?? 'Customer') : 'Customer';
         if (empty($phone)) continue;
 
-        $personalized = str_replace(
-            ['{{name}}', '{{phone}}', '{{service}}'],
-            [$name, $phone, 'Printing & Task Service'],
-            $msgTemplate
-        );
+        $personalized = wfResolveMessagePlaceholders($db, $phone, $msgTemplate, $name, null, $currentUser);
 
         $success = false;
         $apiResponse = '';
@@ -1165,7 +1163,30 @@ if (strpos($uri, '/api/dashboard/templates') !== false) {
     }
 
     $templates = $db ? $db->query("SELECT * FROM templates ORDER BY id DESC")->fetchAll() : [];
-    echo json_encode(["templates" => $templates]);
+    $targetPhone = trim($_GET['phone'] ?? '');
+    $targetName = trim($_GET['name'] ?? '');
+    $activeOrder = null;
+
+    if ($db && $targetPhone !== '' && canUserAccessPhone($db, $currentUser, $targetPhone)) {
+        $activeOrder = getLatestOrderForPhone($db, $targetPhone);
+    }
+
+    foreach ($templates as &$tplRow) {
+        $rawContent = (string)($tplRow['content'] ?? '');
+        $tplRow['requires_order'] = (strpos($rawContent, '{{order_code}}') !== false || strpos($rawContent, '{{invoice_number}}') !== false || !empty($tplRow['stage_key']));
+        if ($targetPhone !== '' && canUserAccessPhone($db, $currentUser, $targetPhone)) {
+            $tplRow['resolved_content'] = wfResolveMessagePlaceholders($db, $targetPhone, $rawContent, $targetName, $activeOrder, $currentUser);
+        } else {
+            $tplRow['resolved_content'] = $rawContent;
+        }
+    }
+    unset($tplRow);
+
+    echo json_encode([
+        "templates" => $templates,
+        "active_order" => $activeOrder,
+        "resolved_for_phone" => $targetPhone ?: null
+    ]);
     exit;
 }
 

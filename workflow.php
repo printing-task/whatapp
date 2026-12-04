@@ -420,6 +420,120 @@ function wfGetCustomerDisplayName($db, $phone) {
     return 'Customer';
 }
 
+function wfResolveMessagePlaceholders($db, $phone, $text, $explicitName = '', $explicitOrder = null, $actorUser = null) {
+    $raw = (string)$text;
+    if ($raw === '' || strpos($raw, '{{') === false) {
+        return $raw;
+    }
+
+    $cleanPhone = dbNormalizePhone($phone);
+    $order = $explicitOrder ?: (($db && $phone) ? getLatestOrderForPhone($db, $phone) : null);
+
+    // Determine best customer display name from explicit -> order -> DB lead/inbound
+    $custName = trim((string)$explicitName);
+    $genericNames = ['', 'customer', 'lead', 'user', 'unknown', 'there', 'support agent', 'printingtask support'];
+    if (in_array(strtolower($custName), $genericNames, true) || ($cleanPhone !== '' && dbNormalizePhone($custName) === $cleanPhone)) {
+        $custName = '';
+    }
+    if ($custName === '' && $order && !empty($order['customer_name'])) {
+        $cand = trim((string)$order['customer_name']);
+        if (!in_array(strtolower($cand), $genericNames, true) && dbNormalizePhone($cand) !== $cleanPhone) {
+            $custName = $cand;
+        }
+    }
+    if ($custName === '' && $db && $phone) {
+        $cand = wfGetCustomerDisplayName($db, $phone);
+        if (!in_array(strtolower($cand), $genericNames, true) && dbNormalizePhone($cand) !== $cleanPhone) {
+            $custName = $cand;
+        }
+    }
+    if ($custName === '') {
+        $custName = 'there';
+    }
+
+    // Fetch optional lead details (business_name, area, category) from DB
+    $leadBiz = '';
+    $leadArea = '';
+    $leadCat = '';
+    if ($db && $cleanPhone !== '') {
+        try {
+            $lStmt = $db->prepare("SELECT business_name, area, category FROM leads WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? ORDER BY id DESC LIMIT 1");
+            $lStmt->execute([$cleanPhone, $phone]);
+            $lRow = $lStmt->fetch();
+            if ($lRow) {
+                $leadBiz = trim((string)($lRow['business_name'] ?? ''));
+                $leadArea = trim((string)($lRow['area'] ?? ''));
+                $leadCat = trim((string)($lRow['category'] ?? ''));
+            }
+        } catch (Exception $e) {}
+    }
+
+    // Clean phrase handling if customer currently has NO printing order in DB yet
+    if (!$order) {
+        $raw = preg_replace('/order\s+\*?\{\{\s*order_code\s*\}\}\*?\s*\(\{\{\s*(?:title|order_title)\s*\}\}\)/iu', 'your printing order', $raw);
+        $raw = preg_replace('/along\s+with\s+Invoice\s+\*?\{\{\s*invoice_number\s*\}\}\*?/iu', 'along with your bill', $raw);
+    }
+
+    $estAmt = $order ? (float)($order['estimated_amount'] ?? 0) : 0;
+    $finalAmt = $order ? (float)(($order['final_bill_amount'] ?? 0) > 0 ? $order['final_bill_amount'] : $estAmt) : 0;
+    $advAmt = $order ? (float)($order['advance_paid'] ?? 0) : 0;
+    $balAmt = $order ? (float)($order['balance_due'] ?? max(0, $finalAmt - $advAmt)) : 0;
+
+    $designerFallback = ($actorUser && ($actorUser['role'] ?? '') === 'designer' && !empty($actorUser['name']))
+        ? $actorUser['name']
+        : 'our design team';
+
+    $vars = [
+        'name' => $custName,
+        'customer_name' => $custName,
+        'user_name' => $custName,
+        'phone' => $cleanPhone ?: (string)$phone,
+        'business' => $leadBiz ?: ($custName !== 'there' ? $custName : 'your business'),
+        'business_name' => $leadBiz ?: ($custName !== 'there' ? $custName : 'your business'),
+        'company' => $leadBiz ?: ($custName !== 'there' ? $custName : 'your business'),
+        'company_name' => $leadBiz ?: ($custName !== 'there' ? $custName : 'your business'),
+        'area' => $leadArea ?: 'your area',
+        'city' => $leadArea ?: 'your area',
+        'locality' => $leadArea ?: 'your area',
+        'location' => $leadArea ?: 'your area',
+        'category' => $leadCat ?: 'Printing',
+        'business_category' => $leadCat ?: 'Printing',
+        'industry' => $leadCat ?: 'Printing',
+        'order_code' => ($order && !empty($order['order_code'])) ? $order['order_code'] : 'New Order',
+        'title' => ($order && !empty($order['title'])) ? $order['title'] : 'Printing Order',
+        'order_title' => ($order && !empty($order['title'])) ? $order['title'] : 'Printing Order',
+        'service' => ($order && !empty($order['service_type'])) ? $order['service_type'] : 'Printing Services',
+        'service_type' => ($order && !empty($order['service_type'])) ? $order['service_type'] : 'Printing Services',
+        'quantity' => ($order && !empty($order['quantity'])) ? $order['quantity'] : '1',
+        'qty' => ($order && !empty($order['quantity'])) ? $order['quantity'] : '1',
+        'size' => ($order && !empty($order['size_specs'])) ? $order['size_specs'] : 'Standard',
+        'size_specs' => ($order && !empty($order['size_specs'])) ? $order['size_specs'] : 'Standard',
+        'requirements' => ($order && !empty($order['requirements'])) ? $order['requirements'] : '',
+        'designer_name' => ($order && !empty($order['designer_name'])) ? $order['designer_name'] : $designerFallback,
+        'production_name' => ($order && !empty($order['production_name'])) ? $order['production_name'] : 'our production team',
+        'accounts_name' => ($order && !empty($order['accounts_name'])) ? $order['accounts_name'] : 'our accounts team',
+        'dispatch_name' => ($order && !empty($order['dispatch_name'])) ? $order['dispatch_name'] : 'our dispatch team',
+        'sales_name' => ($order && !empty($order['sales_name'])) ? $order['sales_name'] : 'our sales team',
+        'invoice_number' => ($order && !empty($order['invoice_number'])) ? $order['invoice_number'] : 'Pending',
+        'estimated_amount' => number_format($estAmt, 2, '.', ''),
+        'final_bill_amount' => number_format($finalAmt, 2, '.', ''),
+        'advance_paid' => number_format($advAmt, 2, '.', ''),
+        'balance_due' => number_format($balAmt, 2, '.', ''),
+        'dispatch_tracking' => ($order && !empty($order['dispatch_tracking'])) ? $order['dispatch_tracking'] : 'Out for delivery / Ready at counter',
+        'delivery_address' => ($order && !empty($order['delivery_address'])) ? $order['delivery_address'] : '',
+        'due_date' => ($order && !empty($order['due_date'])) ? $order['due_date'] : 'Scheduled soon',
+        'date_time' => ($order && !empty($order['due_date'])) ? $order['due_date'] : 'Scheduled soon',
+        'datetime' => ($order && !empty($order['due_date'])) ? $order['due_date'] : 'Scheduled soon',
+        'date' => ($order && !empty($order['due_date'])) ? $order['due_date'] : 'Scheduled soon',
+        'stage' => ($order && !empty($order['stage_meta']['label'])) ? $order['stage_meta']['label'] : 'In Progress',
+    ];
+
+    foreach ($vars as $key => $val) {
+        $raw = preg_replace('/\{\{\s*' . preg_quote($key, '/') . '\s*\}\}/i', str_replace(['\\', '$'], ['\\\\', '\\$'], (string)$val), $raw);
+    }
+    return $raw;
+}
+
 function wfRenderTemplate($db, $stageKey, array $vars, $fallbackText) {
     $tplText = $fallbackText;
     if ($db && !empty($stageKey)) {

@@ -1021,14 +1021,17 @@ function deleteChatFromMenu() {
             const safeChannel = (channel && channel !== 'undefined' && channel !== 'null') ? channel : 'WHATSAPP';
             badge.innerText = safeChannel.toUpperCase().replace('_', ' ');
 
-            // Update 24-Hour Free Window UI for Active Contact
+            // Update 24-Hour Free Window & Active Order Template Preview immediately
             const activeConv = (allConversations || []).find(c => c.phone_number === phone);
+            activeChatOrder = (activeConv && activeConv.active_order) ? activeConv.active_order : null;
             updateActiveFreeWindowUI(activeConv);
+            renderChatOrderWorkflowBar(activeChatOrder);
+            renderTemplatePicker();
 
             const menuBtn = document.getElementById('chat-actions-menu-btn');
             if (menuBtn) menuBtn.classList.remove('hidden');
 
-            renderConversations(allConversations);
+            filterConversations();
             showMobileChat();
             
             // Show instant loading feedback in messages pane
@@ -1133,8 +1136,13 @@ function deleteChatFromMenu() {
                         const agentRadio = document.getElementById('role-agent');
                         if (agentRadio) agentRadio.checked = true;
                     }
+                    const prevOrderKey = activeChatOrder ? `${activeChatOrder.id}:${activeChatOrder.stage}:${activeChatOrder.invoice_number}:${activeChatOrder.final_bill_amount}` : 'none';
                     activeChatOrder = data.active_order || null;
+                    const newOrderKey = activeChatOrder ? `${activeChatOrder.id}:${activeChatOrder.stage}:${activeChatOrder.invoice_number}:${activeChatOrder.final_bill_amount}` : 'none';
                     renderChatOrderWorkflowBar(activeChatOrder);
+                    if (prevOrderKey !== newOrderKey) {
+                        fetchTemplates(reqPhone);
+                    }
                     const isTyping = Boolean(data.is_typing || (localTypingPhone && localTypingPhone === reqPhone));
                     updateActiveCustomerProfileUI(data.customer_profile || null, isTyping);
                     renderMessages(data.messages || [], shouldScroll, isTyping);
@@ -1522,12 +1530,19 @@ function deleteChatFromMenu() {
         }
 
         // Templates System
-        async function fetchTemplates() {
+        async function fetchTemplates(phone = null) {
             try {
-                const res = await fetch('/api/dashboard/templates');
+                const targetPhone = phone || currentPhone || '';
+                const url = targetPhone
+                    ? `/api/dashboard/templates?phone=${encodeURIComponent(targetPhone)}&name=${encodeURIComponent(currentContactName || '')}`
+                    : '/api/dashboard/templates';
+                const res = await fetch(url);
                 if (res.ok) {
                     const data = await res.json();
                     allTemplates = data.templates || [];
+                    if (data.active_order !== undefined && targetPhone && targetPhone === currentPhone) {
+                        activeChatOrder = data.active_order || activeChatOrder;
+                    }
                     renderQuickTemplates();
                     renderTemplatesGrid();
                     renderTemplatePicker();
@@ -1548,27 +1563,93 @@ function deleteChatFromMenu() {
             return val;
         }
 
-        function resolveTemplateClientSide(rawContent, recipient = {}) {
-            const raw = String(rawContent || '');
+        function resolveTemplateClientSide(rawContent, recipient = {}, explicitOrder = null) {
+            let raw = String(rawContent || '');
+            if (!raw || !raw.includes('{{')) return raw;
+
             const phone = String(recipient.phone || currentPhone || '').replace(/\D/g, '');
-            const realName = pickRealDisplayName(recipient.name || currentContactName || '', phone) || 'there';
+            const curDigits = String(currentPhone || '').replace(/\D/g, '');
+            const convMatch = (allConversations || []).find(c => String(c.phone_number || '').replace(/\D/g, '') === phone);
+            const order = explicitOrder
+                || recipient.active_order
+                || (phone && curDigits && phone === curDigits ? activeChatOrder : null)
+                || (convMatch && convMatch.active_order)
+                || null;
+
+            const realName = pickRealDisplayName(recipient.name || (order && order.customer_name) || (phone === curDigits ? currentContactName : ''), phone) || 'there';
             const business = pickRealDisplayName(recipient.business_name || recipient.name || '', phone) || (realName !== 'there' ? realName : 'your business');
             const area = (recipient.area || '').trim() || 'your area';
-            const category = (recipient.category || '').trim() || 'business';
+            const category = (recipient.category || '').trim() || 'Printing';
 
-            return raw
-                .replace(/\{\{\s*(?:name|customer_name|user_name)\s*\}\}/gi, () => realName)
-                .replace(/\{\{\s*(?:business|business_name|company|company_name)\s*\}\}/gi, () => business)
-                .replace(/\{\{\s*(?:area|city|locality|location)\s*\}\}/gi, () => area)
-                .replace(/\{\{\s*(?:category|business_category|industry)\s*\}\}/gi, () => category)
-                .replace(/\{\{\s*phone\s*\}\}/gi, () => phone)
-                .replace(/\{\{\s*(?:date_time|datetime|date)\s*\}\}/gi, () => 'Tomorrow at 2:00 PM')
-                .replace(/\{\{\s*service\s*\}\}/gi, () => 'Website, App & WhatsApp Automation');
+            if (!order) {
+                raw = raw.replace(/order\s+\*?\{\{\s*order_code\s*\}\}\*?\s*\(\{\{\s*(?:title|order_title)\s*\}\}\)/gi, 'your printing order');
+                raw = raw.replace(/along\s+with\s+Invoice\s+\*?\{\{\s*invoice_number\s*\}\}\*?/gi, 'along with your bill');
+            }
+
+            const estNum = order ? Number(order.estimated_amount || 0) : 0;
+            const finalNum = order ? Number(Number(order.final_bill_amount || 0) > 0 ? order.final_bill_amount : estNum) : 0;
+            const advNum = order ? Number(order.advance_paid || 0) : 0;
+            const balNum = order ? Number(order.balance_due !== undefined && order.balance_due !== null ? order.balance_due : Math.max(0, finalNum - advNum)) : 0;
+            const designerFallback = (currentUser && currentUser.role === 'designer' && currentUser.name) ? currentUser.name : 'our design team';
+
+            const replMap = {
+                name: realName,
+                customer_name: realName,
+                user_name: realName,
+                phone: phone,
+                business: business,
+                business_name: business,
+                company: business,
+                company_name: business,
+                area: area,
+                city: area,
+                locality: area,
+                location: area,
+                category: category,
+                business_category: category,
+                industry: category,
+                order_code: (order && order.order_code) ? order.order_code : 'New Order',
+                title: (order && order.title) ? order.title : 'Printing Order',
+                order_title: (order && order.title) ? order.title : 'Printing Order',
+                service: (order && order.service_type) ? order.service_type : 'Printing Services',
+                service_type: (order && order.service_type) ? order.service_type : 'Printing Services',
+                quantity: (order && order.quantity) ? order.quantity : '1',
+                qty: (order && order.quantity) ? order.quantity : '1',
+                size: (order && order.size_specs) ? order.size_specs : 'Standard',
+                size_specs: (order && order.size_specs) ? order.size_specs : 'Standard',
+                requirements: (order && order.requirements) ? order.requirements : '',
+                designer_name: (order && order.designer_name) ? order.designer_name : designerFallback,
+                production_name: (order && order.production_name) ? order.production_name : 'our production team',
+                accounts_name: (order && order.accounts_name) ? order.accounts_name : 'our accounts team',
+                dispatch_name: (order && order.dispatch_name) ? order.dispatch_name : 'our dispatch team',
+                sales_name: (order && order.sales_name) ? order.sales_name : 'our sales team',
+                invoice_number: (order && order.invoice_number) ? order.invoice_number : 'Pending',
+                estimated_amount: estNum.toFixed(2),
+                final_bill_amount: finalNum.toFixed(2),
+                advance_paid: advNum.toFixed(2),
+                balance_due: balNum.toFixed(2),
+                dispatch_tracking: (order && order.dispatch_tracking) ? order.dispatch_tracking : 'Out for delivery / Ready at counter',
+                delivery_address: (order && order.delivery_address) ? order.delivery_address : '',
+                due_date: (order && order.due_date) ? order.due_date : 'Scheduled soon',
+                date_time: (order && order.due_date) ? order.due_date : 'Scheduled soon',
+                datetime: (order && order.due_date) ? order.due_date : 'Scheduled soon',
+                date: (order && order.due_date) ? order.due_date : 'Scheduled soon',
+                stage: (order && order.stage_meta && order.stage_meta.label) ? order.stage_meta.label : 'In Progress'
+            };
+
+            return raw.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
+                const k = String(key || '').toLowerCase();
+                return Object.prototype.hasOwnProperty.call(replMap, k) ? String(replMap[k]) : match;
+            });
         }
 
         function applyTemplateById(id) {
             const tpl = (allTemplates || []).find(t => t.id == id);
-            if (tpl) applyTemplate(tpl.content || '');
+            if (!tpl) return;
+            const resolved = (tpl.resolved_content && !tpl.resolved_content.includes('{{'))
+                ? tpl.resolved_content
+                : resolveTemplateClientSide(tpl.content || '', { phone: currentPhone, name: currentContactName }, activeChatOrder);
+            applyTemplate(resolved);
         }
 
         function renderQuickTemplates() {
@@ -1609,22 +1690,39 @@ function deleteChatFromMenu() {
         function renderTemplatePicker() {
             const list = document.getElementById('template-picker-list');
             if (!list) return;
-            list.innerHTML = allTemplates.map(t => `
-                <div onclick="applyTemplateById(${t.id}); closeTemplateSelectorModal();" class="p-3.5 bg-slate-50 hover:bg-emerald-50 rounded-2xl border border-slate-200 cursor-pointer transition">
-                    <div class="flex items-center justify-between">
-                        <h4 class="font-bold text-slate-900">${escapeHtml(t.title)}</h4>
-                        <span class="text-[10px] font-bold text-slate-500">${escapeHtml(t.category)}</span>
+            list.innerHTML = allTemplates.map(t => {
+                const resolved = (t.resolved_content && !t.resolved_content.includes('{{'))
+                    ? t.resolved_content
+                    : resolveTemplateClientSide(t.content || '', { phone: currentPhone, name: currentContactName }, activeChatOrder);
+                const needsOrder = Boolean(t.requires_order || /\{\{\s*(?:order_code|invoice_number)\s*\}\}/i.test(t.content || '') || t.stage_key);
+                const dbPill = activeChatOrder
+                    ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">Auto-filled: #${escapeHtml(activeChatOrder.order_code)}</span>`
+                    : (needsOrder
+                        ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">No order yet (generic fallback)</span>`
+                        : '');
+                return `
+                    <div onclick="applyTemplateById(${t.id}); closeTemplateSelectorModal();"
+                         data-template-id="${t.id}"
+                         data-resolved-content="${escapeHtml(resolved)}"
+                         class="p-3.5 bg-slate-50 hover:bg-emerald-50 rounded-2xl border border-slate-200 cursor-pointer transition space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <h4 class="font-bold text-slate-900 truncate">${escapeHtml(t.title)}</h4>
+                            <div class="flex items-center gap-1.5 flex-shrink-0">
+                                ${dbPill}
+                                <span class="text-[10px] font-bold text-slate-500">${escapeHtml(t.category)}</span>
+                            </div>
+                        </div>
+                        <p class="text-xs text-slate-700 whitespace-pre-wrap break-words leading-relaxed">${escapeHtml(resolved)}</p>
                     </div>
-                    <p class="text-xs text-slate-600 mt-1.5 truncate">${escapeHtml(t.content)}</p>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }
 
         function applyTemplate(rawContent) {
             const replaced = resolveTemplateClientSide(rawContent, {
                 phone: currentPhone,
                 name: currentContactName
-            });
+            }, activeChatOrder);
             const agentRadio = document.getElementById('role-agent');
             if (agentRadio) agentRadio.checked = true;
             const replyInput = document.getElementById('reply-input');
@@ -1742,7 +1840,13 @@ function deleteChatFromMenu() {
             fetchTemplates();
         }
 
-        function openTemplateSelectorModal() { document.getElementById('template-picker-modal').classList.remove('hidden'); }
+        async function openTemplateSelectorModal() {
+            renderTemplatePicker();
+            document.getElementById('template-picker-modal').classList.remove('hidden');
+            if (currentPhone) {
+                await fetchTemplates(currentPhone);
+            }
+        }
         function closeTemplateSelectorModal() { document.getElementById('template-picker-modal').classList.add('hidden'); }
 
         // ==================== TEMPLATE MULTI-USER BULK SEND ====================
