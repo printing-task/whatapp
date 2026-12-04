@@ -1031,13 +1031,73 @@ function wfDispatchAndComplete($db, $orderId, array $actorUser, array $env, arra
     return [true, 'Dispatch & Bill handover notification sent to customer!', getOrderById($db, $orderId)];
 }
 
+function wfFormatOrderItemLabel(array $order) {
+    $title = trim((string)($order['title'] ?? ''));
+    $service = trim((string)($order['service_type'] ?? 'General Printing'));
+    $qty = trim((string)($order['quantity'] ?? ''));
+
+    if ($title === '' || preg_match('/^\d+(\s*(pcs|pieces|nos|copies|cards|sheets|ft))?$/i', $title) || ($qty !== '' && strcasecmp($title, $qty) === 0)) {
+        if ($title !== '') {
+            return $service !== '' ? "{$title} {$service}" : $title;
+        }
+        if ($qty !== '') {
+            return $service !== '' ? "{$qty} {$service}" : $qty;
+        }
+        return $service !== '' ? $service : 'Printing Order';
+    }
+
+    if ($service !== '' && stripos($title, $service) === false && strcasecmp($service, 'General Printing') !== 0) {
+        return "{$title} ({$service})";
+    }
+    return $title;
+}
+
+function wfSuggestComplementaryServices(array $order, $lang = 'en') {
+    $itemLabel = wfFormatOrderItemLabel($order);
+    $hay = strtolower(trim((string)($order['service_type'] ?? '') . ' ' . ($order['title'] ?? '')));
+
+    if (strpos($hay, 'visiting') !== false || strpos($hay, 'business card') !== false) {
+        if ($lang === 'hi') return ['विजिटिंग कार्ड्स', 'फ्लेक्स बैनर, पोस्टर, पम्फलेट, बिल बुक या लेटरहेड'];
+        if ($lang === 'hinglish') return ['Visiting Cards', 'Flex Banners, Posters, Flyers, Bill Books ya Letterheads'];
+        return ['Visiting Cards', 'Flex Banners, Posters, Flyers, Bill Books, or Letterheads'];
+    }
+    if (preg_match('/(flex|banner|vinyl|hoarding|board)/i', $hay)) {
+        if ($lang === 'hi') return ['फ्लेक्स / बैनर', 'विजिटिंग कार्ड्स, पोस्टर, पम्फलेट या ग्लो साइन बोर्ड'];
+        if ($lang === 'hinglish') return ['Flex / Banner', 'Visiting Cards, Posters, Pamphlets ya Glow Sign Boards'];
+        return ['Flex / Banner', 'Visiting Cards, Posters, Pamphlets, Flyers, or Glow Sign Boards'];
+    }
+    if (preg_match('/(poster|flyer|pamphlet|brochure)/i', $hay)) {
+        if ($lang === 'hi') return ['पोस्टर / पम्फलेट', 'फ्लेक्स बैनर, विजिटिंग कार्ड्स, स्टिकर या बिल बुक'];
+        if ($lang === 'hinglish') return ['Posters / Flyers', 'Flex Banners, Visiting Cards, Stickers ya Bill Books'];
+        return ['Posters / Flyers', 'Flex Banners, Visiting Cards, Stickers, or Bill Books'];
+    }
+    if (preg_match('/(wedding|shadi|invitation)/i', $hay)) {
+        if ($lang === 'hi') return ['शादी / इन्विटेशन कार्ड्स', 'वेलकम फ्लेक्स बैनर, इवेंट पोस्टर, स्टिकर या थैंक-यू कार्ड्स'];
+        if ($lang === 'hinglish') return ['Wedding / Shadi Cards', 'Welcome Flex Banners, Event Posters, Stickers ya Thank-You Cards'];
+        return ['Wedding / Shadi Cards', 'Welcome Flex Banners, Event Posters, Stickers, or Thank-You Cards'];
+    }
+    if (preg_match('/(bill|letterhead|invoice|book|stamp)/i', $hay)) {
+        if ($lang === 'hi') return ['बिल बुक / लेटरहेड', 'विजिटिंग कार्ड्स, रबर स्टैम्प या शॉप फ्लेक्स बैनर'];
+        if ($lang === 'hinglish') return ['Bill Books / Letterheads', 'Visiting Cards, Rubber Stamps ya Shop Flex Banners'];
+        return ['Bill Books / Letterheads', 'Visiting Cards, Rubber Stamps, or Shop Flex Banners'];
+    }
+    if (preg_match('/(document|binding|printout)/i', $hay)) {
+        if ($lang === 'hi') return ['डॉक्यूमेंट प्रिंटिंग', 'विजिटिंग कार्ड्स, पोस्टर, फ्लायर्स या फ्लेक्स बैनर'];
+        if ($lang === 'hinglish') return ['Document Printing / Binding', 'Visiting Cards, Posters, Flyers ya Flex Banners'];
+        return ['Document Printing / Binding', 'Visiting Cards, Posters, Flyers, or Flex Banners'];
+    }
+
+    if ($lang === 'hi') return [$itemLabel, 'फ्लेक्स बैनर, पोस्टर, विजिटिंग कार्ड्स, पम्फलेट या बिल बुक'];
+    if ($lang === 'hinglish') return [$itemLabel, 'Flex Banners, Posters, Visiting Cards, Pamphlets ya Bill Books'];
+    return [$itemLabel, 'Flex Banners, Posters, Visiting Cards, Pamphlets, or Bill Books'];
+}
+
 function wfBuildOrderStatusSummary(array $order, $lang = 'en') {
     $stage = $order['stage'] ?? 'pending_approval';
     $meta = $order['stage_meta'] ?? getOrderStageMeta($stage);
     $custName = trim((string)($order['customer_name'] ?? 'Customer')) ?: 'Customer';
     $code = trim((string)($order['order_code'] ?? ''));
-    $title = trim((string)($order['title'] ?? 'Printing Order'));
-    $service = trim((string)($order['service_type'] ?? 'General Printing'));
+    $itemLabel = wfFormatOrderItemLabel($order);
     $qty = trim((string)($order['quantity'] ?? ''));
     $size = trim((string)($order['size_specs'] ?? ''));
     $assignee = trim((string)($order['current_assignee_name'] ?? ''));
@@ -1049,83 +1109,169 @@ function wfBuildOrderStatusSummary(array $order, $lang = 'en') {
     $advAmt = (float)($order['advance_paid'] ?? 0);
     $balAmt = (float)($order['balance_due'] ?? 0);
 
+    $specBits = [];
+    if ($size !== '') $specBits[] = $size;
+    if ($qty !== '' && stripos($itemLabel, $qty) === false) $specBits[] = "Qty: {$qty}";
+    $specsSuffix = !empty($specBits) ? ' (' . implode(' • ', $specBits) . ')' : '';
+    $langKey = in_array($lang, ['en', 'hinglish', 'hi'], true) ? $lang : 'en';
+
+    // Completed order -> warm returning-customer summary instead of stiff "currently at: Order Completed"
+    if ($stage === 'completed') {
+        list($repeatItem, $crossSell) = wfSuggestComplementaryServices($order, $langKey);
+        $billNote = '';
+        if ($inv !== '' || $finalAmt > 0) {
+            $billNote = ($inv !== '' ? "Invoice *{$inv}*" : 'Final Bill') . ($finalAmt > 0 ? " (₹" . number_format($finalAmt, 2, '.', '') . ")" : '');
+        }
+        $trackNote = $tracking !== '' ? " | Tracking: *{$tracking}*" : '';
+
+        if ($langKey === 'hi') {
+            $lines = [
+                "✅ नमस्ते *{$custName}*! आपका पिछला ऑर्डर *{$code}* (*{$itemLabel}*{$specsSuffix}) पहले ही डिलीवर और कम्प्लीट हो चुका है।",
+            ];
+            if ($billNote !== '' || $trackNote !== '') {
+                $lines[] = "🧾 {$billNote}{$trackNote}";
+            }
+            $lines[] = "";
+            $lines[] = "बताइए आज हम आपकी क्या मदद करें?";
+            $lines[] = "• 🔄 *{$repeatItem}* का दोबारा रिप्रिंट (Repeat Order) चाहिए?";
+            $lines[] = "• 🆕 या कुछ नया बनवाना है जैसे *{$crossSell}*?";
+            $lines[] = "";
+            $lines[] = "बस बताएं आपको क्या प्रिंट करवाना है!";
+            return implode("\n", $lines);
+        }
+
+        if ($langKey === 'hinglish') {
+            $lines = [
+                "✅ Namaste *{$custName}*! Aapka pichhla order *{$code}* (*{$itemLabel}*{$specsSuffix}) deliver aur complete ho chuka hai.",
+            ];
+            if ($billNote !== '' || $trackNote !== '') {
+                $lines[] = "🧾 {$billNote}{$trackNote}";
+            }
+            $lines[] = "";
+            $lines[] = "Bataiye aaj aapko kya print karwana hai?";
+            $lines[] = "• 🔄 Kya *{$repeatItem}* ka repeat / reprint order chahiye?";
+            $lines[] = "• 🆕 Ya naya kuch banwana hai jaise *{$crossSell}*?";
+            $lines[] = "";
+            $lines[] = "Apni requirement yahin bhej dijiye!";
+            return implode("\n", $lines);
+        }
+
+        $lines = [
+            "✅ Hi *{$custName}*! Your last order *{$code}* for *{$itemLabel}*{$specsSuffix} has already been completed and delivered.",
+        ];
+        if ($billNote !== '' || $trackNote !== '') {
+            $lines[] = "🧾 {$billNote}{$trackNote}";
+        }
+        $lines[] = "";
+        $lines[] = "What would you like to print next?";
+        $lines[] = "• 🔄 *Repeat Order:* Reorder your *{$repeatItem}*";
+        $lines[] = "• 🆕 *New Print Job:* Start a *{$crossSell}*";
+        $lines[] = "";
+        $lines[] = "Just let us know what you need!";
+        return implode("\n", $lines);
+    }
+
+    if ($stage === 'rejected') {
+        if ($langKey === 'hi') {
+            return "ℹ️ नमस्ते *{$custName}*, आपका पिछला ऑर्डर *{$code}* (*{$itemLabel}*) बंद/रद्द किया गया था।\n\nअगर आप कोई नया प्रिंटिंग ऑर्डर शुरू करना चाहते हैं (जैसे *फ्लेक्स बैनर, विजिटिंग कार्ड्स, पोस्टर या शादी कार्ड*), तो कृपया विवरण भेजें!";
+        }
+        if ($langKey === 'hinglish') {
+            return "ℹ️ Namaste *{$custName}*, aapka pichhla order *{$code}* (*{$itemLabel}*) close kar diya gaya tha.\n\nAgar aapko naya printing order start karna hai (jaise *Flex Banner, Visiting Cards, Poster ya Bill Book*), toh apni details yahin share karein!";
+        }
+        return "ℹ️ Hi *{$custName}*, your previous order *{$code}* (*{$itemLabel}*) was closed.\n\nWhenever you'd like to start a new print job (Flex Banners, Visiting Cards, Posters, or Flyers), just share your details here!";
+    }
+
     $stageDescMap = [
         'en' => [
-            'lead' => 'Inquiry received and logged with our Sales team.',
-            'pending_approval' => 'Pending final review & approval from our Sales team.',
-            'waiting_designer' => 'Order approved and in queue — next available Designer will start shortly.',
-            'designing' => 'Currently in Designing. Our designer is preparing your artwork.',
-            'design_approval_sent' => 'Design draft has been sent to you for final approval before printing.',
-            'production' => 'In Printing & Production on our press machines.',
-            'accounts' => 'Printing is complete! Our Accounts team is finalizing your bill/invoice.',
-            'dispatch' => 'Your order & bill are with Dispatch / out for delivery.',
-            'completed' => 'Order delivered & completed! Thank you for printing with us.',
-            'rejected' => 'This order was marked closed/declined by Sales.',
+            'lead' => 'Your inquiry has been logged with our Sales team.',
+            'pending_approval' => 'Our Sales Executive is reviewing your details and preparing final approval.',
+            'waiting_designer' => 'Order approved! You are in queue for our next available Designer.',
+            'designing' => 'Our designer is actively creating your artwork right now.',
+            'design_approval_sent' => 'Your design preview has been sent for final review.',
+            'production' => 'Your approved design is currently being printed in Production.',
+            'accounts' => 'Printing is finished! Our Accounts team is preparing your invoice/bill.',
+            'dispatch' => 'Your order and bill are ready with Dispatch for delivery/handover.',
         ],
         'hinglish' => [
             'lead' => 'Aapki inquiry Sales team ke paas log ho chuki hai.',
-            'pending_approval' => 'Aapka order abhi Sales review & approval ke liye pending hai.',
-            'waiting_designer' => 'Order approve ho chuka hai aur queue me hai — agle free Designer ko assign hone wala hai.',
-            'designing' => 'Aapka order abhi *Designing* me hai. Hamare designer artwork par kaam kar rahe hain.',
-            'design_approval_sent' => 'Aapke design ka draft final approval ke liye bheja ja chuka hai (reply APPROVE karke printing start karwayein).',
-            'production' => 'Aapka order abhi *Printing & Production* me chhap raha hai.',
+            'pending_approval' => 'Sales team aapki details review karke approval final kar rahi hai.',
+            'waiting_designer' => 'Order approve ho gaya hai aur agle free Designer ke liye queue me hai.',
+            'designing' => 'Hamare designer abhi aapka design taiyaar kar rahe hain.',
+            'design_approval_sent' => 'Aapke design ka draft final approval ke liye bheja gaya hai.',
+            'production' => 'Aapka approved design abhi Printing & Production me chhap raha hai.',
             'accounts' => 'Printing complete ho chuki hai! Accounts team aapka final bill bana rahi hai.',
-            'dispatch' => 'Aapka order aur bill *Dispatch* ke paas hai (delivery/handover ke liye ready).',
-            'completed' => 'Aapka order deliver aur *Complete* ho chuka hai! Hamare saath kaam karne ke liye dhanyavaad.',
-            'rejected' => 'Yeh order Sales review me cancel/close kiya gaya hai.',
+            'dispatch' => 'Aapka order aur bill Dispatch ke paas delivery/handover ke liye ready hai.',
         ],
         'hi' => [
             'lead' => 'आपकी पूछताछ सेल्स टीम के पास दर्ज हो चुकी है।',
-            'pending_approval' => 'आपका ऑर्डर अभी सेल्स अप्रूवल के लिए पेंडिंग है।',
-            'waiting_designer' => 'ऑर्डर अप्रूव हो गया है और अगले फ्री डिजाइनर के लिए कतार में है।',
-            'designing' => 'आपका ऑर्डर अभी *डिजाइनिंग* चरण में है। हमारे डिजाइनर आपके डिजाइन पर काम कर रहे हैं।',
-            'design_approval_sent' => 'फाइनल डिजाइन अप्रूवल के लिए आपको भेजा जा चुका है। प्रिंटिंग शुरू करने के लिए कृपया *APPROVE* लिखकर भेजें।',
-            'production' => 'आपका ऑर्डर अभी *प्रिंटिंग और प्रोडक्शन* में है।',
-            'accounts' => 'प्रिंटिंग पूरी हो चुकी है! अकाउंट्स टीम आपका फाइनल बिल तैयार कर रही है।',
-            'dispatch' => 'आपका ऑर्डर और बिल *डिस्पैच* विभाग में डिलीवरी के लिए तैयार है।',
-            'completed' => 'आपका ऑर्डर डिलीवर और *पूरा (Completed)* हो चुका है! printingtask को चुनने के लिए धन्यवाद।',
-            'rejected' => 'यह ऑर्डर सेल्स समीक्षा के बाद बंद/अस्वीकार किया गया था।',
+            'pending_approval' => 'हमारी सेल्स टीम आपके विवरण की समीक्षा कर रही है।',
+            'waiting_designer' => 'ऑर्डर अप्रूव हो चुका है और अगले फ्री डिजाइनर के पास जाने वाला है।',
+            'designing' => 'हमारे डिजाइनर अभी आपका डिजाइन तैयार कर रहे हैं।',
+            'design_approval_sent' => 'आपका डिजाइन फाइनल अप्रूवल के लिए भेजा जा चुका है।',
+            'production' => 'आपका अप्रूव्ड डिजाइन अभी प्रिंटिंग मशीन पर छप रहा है।',
+            'accounts' => 'प्रिंटिंग पूरी हो गई है! अकाउंट्स टीम आपका फाइनल बिल बना रही है।',
+            'dispatch' => 'आपका ऑर्डर और बिल डिलीवरी/हैंडओवर के लिए डिस्पैच के पास है।',
         ],
     ];
-    $langKey = isset($stageDescMap[$lang]) ? $lang : 'en';
-    $stageNote = $stageDescMap[$langKey][$stage] ?? $meta['label'];
 
-    $specBits = [$service];
-    if ($size !== '') $specBits[] = $size;
-    if ($qty !== '') $specBits[] = "Qty: {$qty}";
-    $specsLine = implode(' • ', $specBits);
+    $nextPromptMap = [
+        'en' => [
+            'pending_approval' => 'Would you like to add any extra details or update quantity before we start designing?',
+            'waiting_designer' => 'Do you have any logo, text, or reference changes to share before designing starts?',
+            'designing' => 'Let us know if you want to share any logo/text tweaks, or ask for a new print job!',
+            'design_approval_sent' => 'Reply *APPROVE* to start printing immediately, or tell us what changes you need in the design!',
+            'production' => 'Do you have any delivery instructions, or would you like to order another print item?',
+            'accounts' => 'Let us know if you need any GST/billing details updated, or want to add another print job!',
+            'dispatch' => 'Please share any delivery/pickup timing preference, or let us know if you need more prints!',
+        ],
+        'hinglish' => [
+            'pending_approval' => 'Design start hone se pehle kya aapko quantity ya details me koi change karwana hai?',
+            'waiting_designer' => 'Kya aap design ke liye koi extra text, logo ya reference bhejna chahte hain?',
+            'designing' => 'Agar design me koi matter ya badlav batana hai toh yahin share karein!',
+            'design_approval_sent' => 'Printing shuru karne ke liye *APPROVE* likh kar bhejein, ya koi changes chahiye toh batayein!',
+            'production' => 'Delivery se judi koi instruction deni hai ya koi aur print karwana hai toh batayein!',
+            'accounts' => 'Billing ya GST details check karni hai ya naya print chahiye toh yahin message karein!',
+            'dispatch' => 'Pickup ya delivery time confirm karna ho toh batayein!',
+        ],
+        'hi' => [
+            'pending_approval' => 'डिजाइन शुरू होने से पहले क्या आपको साइज या क्वांटिटी में कोई बदलाव करना है?',
+            'waiting_designer' => 'क्या आप डिजाइन के लिए कोई लोगो, टेक्स्ट या सैंपल भेजना चाहते हैं?',
+            'designing' => 'अगर डिजाइन में कोई बदलाव या टेक्स्ट जोड़ना हो तो कृपया यहीं बताएं!',
+            'design_approval_sent' => 'प्रिंटिंग शुरू करने के लिए *APPROVE* लिखकर भेजें, या कोई बदलाव चाहिए तो बताएं!',
+            'production' => 'क्या आपको डिलीवरी के लिए कोई विशेष निर्देश देना है या कोई और प्रिंट करवाना है?',
+            'accounts' => 'बिलिंग/GST में कोई जानकारी देनी हो तो यहीं बताएं!',
+            'dispatch' => 'डिलीवरी या पिकअप का समय तय करने के लिए कृपया बताएं!',
+        ],
+    ];
+
+    $stageNote = $stageDescMap[$langKey][$stage] ?? $meta['label'];
+    $nextPrompt = $nextPromptMap[$langKey][$stage] ?? ($langKey === 'en' ? 'How can we help you with this order today?' : ($langKey === 'hinglish' ? 'Bataiye is order ke baare me kya madad chahiye?' : 'बताइए इस ऑर्डर के बारे में क्या मदद चाहिए?'));
 
     if ($langKey === 'hi') {
         $lines = [
-            "📦 *printingtask लाइव ऑर्डर स्टेटस*",
+            "📦 *printingtask ऑर्डर अपडेट*",
             "",
-            "नमस्ते *{$custName}*! आपके ऑर्डर की ताज़ा जानकारी नीचे दी गई है:",
-            "• *ऑर्डर कोड:* {$code}",
-            "• *काम (Job):* {$title} ({$specsLine})",
-            "• *वर्तमान स्टेज:* *{$meta['label']}*",
-            "• *विवरण:* {$stageNote}",
+            "नमस्ते *{$custName}*! आपका ऑर्डर *{$code}* (*{$itemLabel}*{$specsSuffix}) अभी *{$meta['label']}* स्टेज पर है।",
+            "• *अपडेट:* {$stageNote}",
         ];
         if ($assignee !== '') $lines[] = "• *जिम्मेदार टीम मेंबर:* {$assignee}";
-        if ($dueDate !== '') $lines[] = "• *डिलीवरी/ड्यू डेट:* {$dueDate}";
+        if ($dueDate !== '') $lines[] = "• *ड्यू डेट:* {$dueDate}";
         if ($inv !== '' || $finalAmt > 0) {
-            $lines[] = "• *बिल विवरण:* " . ($inv !== '' ? "Invoice {$inv} | " : '') . "कुल ₹" . number_format($finalAmt, 2, '.', '') . ($balAmt > 0 ? " | बकाया ₹" . number_format($balAmt, 2, '.', '') : ($advAmt > 0 ? " | एडवांस ₹" . number_format($advAmt, 2, '.', '') : " | Paid"));
+            $lines[] = "• *बिल विवरण:* " . ($inv !== '' ? "Invoice {$inv} | " : '') . "कुल ₹" . number_format($finalAmt, 2, '.', '') . ($balAmt > 0 ? " | बकाया ₹" . number_format($balAmt, 2, '.', '') : " | Paid");
         } elseif ($estAmt > 0) {
             $lines[] = "• *अनुमानित राशि:* ₹" . number_format($estAmt, 2, '.', '');
         }
         if ($tracking !== '') $lines[] = "• *डिस्पैच / ट्रैकिंग:* {$tracking}";
         $lines[] = "";
-        $lines[] = "अगर आप इस ऑर्डर में कोई बदलाव चाहते हैं या नया ऑर्डर देना चाहते हैं, तो यहीं मैसेज करें!";
+        $lines[] = "👉 {$nextPrompt}";
         return implode("\n", $lines);
     }
 
     if ($langKey === 'hinglish') {
         $lines = [
-            "📦 *printingtask Live Order Status*",
+            "📦 *printingtask Live Order Update*",
             "",
-            "Namaste *{$custName}*! Aapke order ki live update yahan hai:",
-            "• *Order Code:* {$code}",
-            "• *Job:* {$title} ({$specsLine})",
-            "• *Current Stage:* *{$meta['label']}*",
+            "Namaste *{$custName}*! Aapka order *{$code}* (*{$itemLabel}*{$specsSuffix}) abhi *{$meta['label']}* stage par hai.",
             "• *Status:* {$stageNote}",
         ];
         if ($assignee !== '') $lines[] = "• *Assigned To:* {$assignee}";
@@ -1137,18 +1283,15 @@ function wfBuildOrderStatusSummary(array $order, $lang = 'en') {
         }
         if ($tracking !== '') $lines[] = "• *Dispatch / Tracking:* {$tracking}";
         $lines[] = "";
-        $lines[] = "Agar aapko order me koi changes karwane hain ya naya print chahiye, toh yahin reply karein!";
+        $lines[] = "👉 {$nextPrompt}";
         return implode("\n", $lines);
     }
 
     $lines = [
-        "📦 *printingtask Live Order Status*",
+        "📦 *printingtask Live Order Update*",
         "",
-        "Hi *{$custName}*, here is the real-time update on your order:",
-        "• *Order Code:* {$code}",
-        "• *Job:* {$title} ({$specsLine})",
-        "• *Current Stage:* *{$meta['label']}*",
-        "• *Status Detail:* {$stageNote}",
+        "Hi *{$custName}*, your order *{$code}* (*{$itemLabel}*{$specsSuffix}) is currently in *{$meta['label']}*.",
+        "• *Status:* {$stageNote}",
     ];
     if ($assignee !== '') $lines[] = "• *Assigned To:* {$assignee}";
     if ($dueDate !== '') $lines[] = "• *Due Date:* {$dueDate}";
@@ -1159,8 +1302,56 @@ function wfBuildOrderStatusSummary(array $order, $lang = 'en') {
     }
     if ($tracking !== '') $lines[] = "• *Dispatch / Tracking:* {$tracking}";
     $lines[] = "";
-    $lines[] = "Reply here anytime if you need any changes or would like to place another printing order!";
+    $lines[] = "👉 {$nextPrompt}";
     return implode("\n", $lines);
+}
+
+function wfBuildContextualGreeting($latestOrder = null, $lang = 'en') {
+    $langKey = in_array($lang, ['en', 'hinglish', 'hi'], true) ? $lang : 'en';
+    if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
+        $custName = trim((string)($latestOrder['customer_name'] ?? 'Customer')) ?: 'Customer';
+        $code = trim((string)($latestOrder['order_code'] ?? ''));
+        $stage = $latestOrder['stage'] ?? '';
+        $itemLabel = wfFormatOrderItemLabel($latestOrder);
+        list($repeatItem, $crossSell) = wfSuggestComplementaryServices($latestOrder, $langKey);
+
+        if ($stage === 'completed') {
+            if ($langKey === 'hi') {
+                return "👋 *नमस्ते {$custName} जी! printingtask में फिर से स्वागत है*\n\nउम्मीद है आपका पिछला *{$itemLabel}* (*{$code}*) ऑर्डर आपको पसंद आया होगा!\n\nबताइए आज हम आपके लिए क्या प्रिंट करें?\n• 🔄 क्या *{$repeatItem}* का दोबारा ऑर्डर चाहिए?\n• 🆕 या कोई नया प्रिंट जैसे *{$crossSell}*?\n\nअपना साइज, क्वांटिटी या जरूरत यहीं बताएं!";
+            }
+            if ($langKey === 'hinglish') {
+                return "👋 *Namaste {$custName} ji! printingtask me dobara swagat hai*\n\nUmmid hai aapka pichhla *{$itemLabel}* (*{$code}*) ka kaam achha laga hoga!\n\nBataiye aaj aap kya print karwana chahte hain?\n• 🔄 Kya *{$repeatItem}* ka repeat order chahiye?\n• 🆕 Ya kuch naya banwana hai jaise *{$crossSell}*?\n\nBas apna product, size aur quantity bhej dijiye!";
+            }
+            return "👋 *Welcome back, {$custName}!*\n\nHope your last *{$itemLabel}* order (*{$code}*) turned out great!\n\nWhat would you like to print today?\n• 🔄 *Repeat / Reprint* your *{$repeatItem}*\n• 🆕 *Start something new:* *{$crossSell}*\n\nJust reply with what you need and we'll get started right away!";
+        }
+
+        if ($stage !== 'rejected') {
+            $meta = $latestOrder['stage_meta'] ?? getOrderStageMeta($stage);
+            $stageShort = $meta['short_label'] ?? ($meta['label'] ?? $stage);
+            $stageVerbEn = [
+                'pending_approval' => 'is under Sales review right now',
+                'waiting_designer' => 'is approved and queued for our next free Designer',
+                'designing' => 'is currently with our Designer',
+                'design_approval_sent' => 'has a design draft waiting for your approval (reply APPROVE or share tweaks)',
+                'production' => 'is currently being printed in Production',
+                'accounts' => 'has finished printing and is with Accounts for billing',
+                'dispatch' => 'is ready with Dispatch for delivery/handover',
+            ][$stage] ?? "is currently in {$stageShort}";
+
+            if ($langKey === 'hi') {
+                return "👋 *नमस्ते {$custName} जी! printingtask में आपका स्वागत है*\n\nआपका *{$itemLabel}* ऑर्डर (*{$code}*) अभी *{$meta['label']}* चरण में चल रहा है।\n\nबताइए आज हम आपकी क्या मदद करें?\n• ऑर्डर में कोई *बदलाव / अपडेट* देना है\n• ऑर्डर का पूरा *स्टेटस* जानना है\n• या कोई *नया प्रिंटिंग ऑर्डर* (फ्लेक्स, बैनर, विजिटिंग कार्ड आदि) शुरू करना है?";
+            }
+            if ($langKey === 'hinglish') {
+                return "👋 *Namaste {$custName} ji! printingtask me swagat hai*\n\nAapka *{$itemLabel}* order (*{$code}*) abhi *{$meta['label']}* stage me chal raha hai.\n\nBataiye is waqt aapko kya madad chahiye?\n• Order me koi *changes / details* add karni hain\n• Live *order status* check karna hai\n• Ya koi *naya kaam* (Flex, Banner, Poster, Card) print karwana hai?";
+            }
+            return "👋 *Hello {$custName}! Welcome to printingtask*\n\nQuick note: your *{$itemLabel}* order (*{$code}*) {$stageVerbEn}.\n\nHow can we help you right now?\n• Need to *share changes/artwork* or ask for a full *status update*?\n• Or would you like to start a *new printing order* (Flex Banner, Poster, Visiting Cards, etc.)?";
+        }
+    }
+
+    if ($langKey === 'hi' || $langKey === 'hinglish') {
+        return "👋 *नमस्ते! printingtask में आपका स्वागत है*\n\nबताइए आज हम आपके लिए क्या प्रिंट करें?\n• 🖨️ *फ्लेक्स बैनर, पोस्टर, विजिटिंग कार्ड, शादी कार्ड, पम्फलेट*\n• 🧾 *बिल बुक, लेटरहेड, रबर स्टैम्प, स्टिकर*\n• 📦 *ऑर्डर स्टेटस और डिलीवरी*\n\nअपनी जरूरत या फाइल यहीं भेजें!";
+    }
+    return "👋 *Hello! Welcome to printingtask Support*\n\nWhat would you like to print today?\n• 🖨️ *Flex Banners, Posters, Flyers & Visiting Cards*\n• 🧾 *Wedding Cards, Bill Books & Document Printing*\n• 📦 *Order Status & Repeat Orders*\n\nShare your printing requirements or files anytime!";
 }
 
 function wfBuildAiOrderContext($db, $phone, $latestOrder = null) {
@@ -1169,21 +1360,30 @@ function wfBuildAiOrderContext($db, $phone, $latestOrder = null) {
         return "LIVE CUSTOMER ORDER DATABASE STATUS:\n- No printing order has been created yet for this customer (currently a new Lead Inquiry). Collect complete specs (product, size, material, quantity, deadline, artwork/text).";
     }
 
-    $meta = $order['stage_meta'] ?? getOrderStageMeta($order['stage'] ?? '');
+    $stage = $order['stage'] ?? 'pending_approval';
+    $meta = $order['stage_meta'] ?? getOrderStageMeta($stage);
+    $itemLabel = wfFormatOrderItemLabel($order);
+    list($repeatItem, $crossSell) = wfSuggestComplementaryServices($order, 'en');
+    $statusType = ($stage === 'completed')
+        ? "COMPLETED PAST ORDER (Delivered — DO NOT say 'currently at: Order Completed'; welcome back & offer repeat of {$repeatItem} or new {$crossSell})"
+        : (($stage === 'rejected') ? 'CLOSED / REJECTED PAST ORDER' : 'ACTIVE ORDER IN PROGRESS');
+
     $lines = [
         "LIVE CUSTOMER ORDER DATABASE STATUS (REAL-TIME FROM CRM DB):",
+        "- Order Lifecycle State: {$statusType}",
         "- Latest Order Code: " . ($order['order_code'] ?: 'N/A'),
+        "- Clean Product / Job Name: {$itemLabel}",
         "- Customer Name: " . ($order['customer_name'] ?: 'Customer'),
-        "- Title / Job: " . ($order['title'] ?: ''),
         "- Service Type: " . ($order['service_type'] ?: ''),
         "- Quantity: " . ($order['quantity'] !== '' ? $order['quantity'] : 'Not specified'),
         "- Size / Material: " . ($order['size_specs'] !== '' ? $order['size_specs'] : 'Not specified'),
         "- Requirements / Notes: " . ($order['requirements'] !== '' ? $order['requirements'] : 'None'),
         "- Priority: " . ($order['priority'] ?: 'normal'),
         "- Due Date: " . ($order['due_date'] !== '' ? $order['due_date'] : 'Not set'),
-        "- CURRENT STAGE: " . ($meta['label'] ?? $order['stage']) . " (stage key: " . ($order['stage'] ?? '') . ")",
+        "- Stage: " . ($meta['label'] ?? $stage) . " (stage key: {$stage})",
         "- Currently Assigned To: " . ($order['current_assignee_name'] ?: 'Sales Executive / Unassigned'),
         "- Estimated Amount: ₹" . number_format((float)($order['estimated_amount'] ?? 0), 2, '.', ''),
+        "- Suggested Next-Print Ideas for This Customer: Repeat {$repeatItem} OR new {$crossSell}",
     ];
     if (!empty($order['invoice_number']) || (float)($order['final_bill_amount'] ?? 0) > 0) {
         $lines[] = "- Invoice No: " . ($order['invoice_number'] ?: 'Pending')
@@ -1202,14 +1402,15 @@ function wfBuildAiOrderContext($db, $phone, $latestOrder = null) {
     if ($db && !empty($phone)) {
         try {
             $clean = dbNormalizePhone($phone);
-            $hStmt = $db->prepare("SELECT order_code, title, stage, updated_at FROM orders WHERE (REPLACE(phone_number, '+', '') = ? OR phone_number = ?) AND id != ? ORDER BY id DESC LIMIT 3");
+            $hStmt = $db->prepare("SELECT order_code, title, service_type, quantity, stage, updated_at FROM orders WHERE (REPLACE(phone_number, '+', '') = ? OR phone_number = ?) AND id != ? ORDER BY id DESC LIMIT 3");
             $hStmt->execute([$clean, $phone, (int)$order['id']]);
             $prevOrders = $hStmt->fetchAll();
             if (!empty($prevOrders)) {
                 $prevBits = [];
                 foreach ($prevOrders as $po) {
                     $poMeta = getOrderStageMeta($po['stage'] ?? '');
-                    $prevBits[] = "{$po['order_code']} ({$po['title']} -> {$poMeta['short_label']})";
+                    $poLabel = wfFormatOrderItemLabel($po);
+                    $prevBits[] = "{$po['order_code']} ({$poLabel} -> {$poMeta['short_label']})";
                 }
                 $lines[] = "- Previous Orders for this customer: " . implode('; ', $prevBits);
             }
@@ -1217,6 +1418,172 @@ function wfBuildAiOrderContext($db, $phone, $latestOrder = null) {
     }
 
     return implode("\n", $lines);
+}
+
+function wfBuildAiSystemPrompt($orderContextText = '', $mode = 'support') {
+    $intro = "You are the warm, intelligent WhatsApp Customer Support, Sales & Order Assistant for *printingtask* (a commercial printing press & custom design studio in India).";
+    $rules = "
+CRITICAL CONVERSATIONAL & ORDER-AWARENESS RULES:
+1. ALWAYS answer the customer's actual message/intent FIRST — never force robotic order status dumps onto unrelated questions.
+2. NEVER say robotic phrases like \"is currently at: Order Completed\".
+3. Look carefully at the customer's LIVE ORDER LIFECYCLE STATE below:
+   - If the customer's last order is COMPLETED:
+     * If they say Hi/Hello/Namaste or send a general message: welcome them back warmly by name, naturally reference their last completed item (e.g., Visiting Cards), and offer either a quick *repeat/reprint* OR complementary printing (such as Flex Banners, Posters, Flyers, Bill Books).
+     * If they ask for a NEW item (e.g., \"I want a flex banner\", \"poster banana hai\"): jump straight into helping with that new item and ask for size, material/quality, quantity, and design status.
+     * If they ask to *repeat/reorder*: confirm their previous item's specs/quantity from the DB and ask if they want the same design & quantity or any updates.
+     * If they ask about their *last order status*: politely confirm it has already been completed & delivered (include invoice/tracking if present) and ask what they'd like to print next.
+   - If the customer has an ACTIVE IN-PROGRESS order (Pending Approval, Designing, Design Approval Sent, Production, Accounts, Dispatch):
+     * If they say Hi/Hello/Namaste: greet them warmly, briefly mention in natural language where their ongoing job stands (no stiff labels), and ask what they need right now (updates/artwork/edits, status, or a new print order).
+     * If they ask for order status/progress/bill/delivery: share exact Order Code, clean Product Name, Stage, Assigned team member, and Invoice/Tracking details from the live data below, then ask a helpful stage-relevant question.
+     * If they ask for changes/edits: acknowledge their active Order Code, note the exact changes requested, and assure them our team will update the order.
+   - If no order exists yet: collect complete printing requirements (product, size, material/quality, quantity, deadline, artwork/text) so our Sales Executive can review and approve the order.
+4. CRITICAL LANGUAGE RULE:
+   - ALWAYS detect the customer's language and reply in the EXACT SAME language & script:
+     * Hindi (Devanagari) -> natural, polite Hindi (Devanagari).
+     * Hinglish (Roman Hindi) -> natural, friendly Hinglish (Roman Hindi).
+     * English -> clear, friendly English.
+5. Keep replies concise, warm, formatted with WhatsApp *bold* and bullets, and NEVER approve final discounts/orders autonomously.";
+
+    $prompt = $intro . "\n" . trim($rules);
+    $ctx = trim((string)$orderContextText);
+    if ($ctx !== '') {
+        $prompt .= "\n\n" . $ctx;
+    }
+    return $prompt;
+}
+
+function wfBuildRuleBasedAiReply($userPrompt, $latestOrder = null) {
+    $raw = trim((string)$userPrompt);
+    $p = mb_strtolower($raw, 'UTF-8');
+    $isDevanagari = (bool)preg_match('/[\x{0900}-\x{097F}]/u', $raw);
+    $isHinglish = (bool)preg_match('/\b(namaste|namaskar|shukriya|dhanyavaad|muje|mujhe|bana|banwana|banao|karwana|chahiye|chahie|kitna|kya|kaise|hai|hain|paisa|rupay|bhai|sir|ji|shadi|karna|dena|lena|bhejo|dikhao|mera|meri|kahan|kab|hua|gaya|dobara|phir|naya|nayi)\b/iu', $p);
+    $lang = $isDevanagari ? 'hi' : ($isHinglish ? 'hinglish' : 'en');
+
+    $hasOrder = is_array($latestOrder) && !empty($latestOrder['order_code']);
+    $stage = $hasOrder ? ($latestOrder['stage'] ?? '') : '';
+    $isActiveOrder = $hasOrder && !in_array($stage, ['completed', 'rejected'], true);
+    $isAskingStatus = (bool)preg_match('/(status|track|where is|kahan|kab tak|kab milega|ready hua|ban gaya|print hua|pahuncha|progress|kya hua|dispatched|delivered|bill|invoice|mera order|my order|last order|current order|स्टेटस|कहाँ|कब|रेडी|बिल|डिलीवरी)/iu', $p);
+
+    // 1. Repeat / Reorder intent
+    if ($hasOrder && preg_match('/\b(repeat|reprint|reorder|same order|same again|again|dobara|phir se|aur chahiye|more cards|more posters|more banners)\b/iu', $p)) {
+        $custName = trim((string)($latestOrder['customer_name'] ?? 'Customer')) ?: 'Customer';
+        $code = $latestOrder['order_code'];
+        $itemLabel = wfFormatOrderItemLabel($latestOrder);
+        $size = trim((string)($latestOrder['size_specs'] ?? ''));
+        $qty = trim((string)($latestOrder['quantity'] ?? ''));
+        $specTxt = implode(' • ', array_filter([$size, $qty !== '' ? "Qty: {$qty}" : '']));
+        $specLine = $specTxt !== '' ? " ({$specTxt})" : '';
+
+        if ($lang === 'hi') {
+            return "🔄 *बिल्कुल {$custName} जी!* हम आपका पिछला ऑर्डर *{$itemLabel}*{$specLine} (Ref: *{$code}*) तुरंत रिपीट कर सकते हैं।\n\nकृपया बताएं:\n• क्या *वही पुराना डिजाइन और क्वांटिटी* रखना है?\n• या साइज/क्वांटिटी/मैटर में कोई बदलाव करना है?\n\nबस कन्फर्म करें, हमारी सेल्स टीम तुरंत ऑर्डर प्रोसेस कर देगी!";
+        }
+        if ($lang === 'hinglish') {
+            return "🔄 *Bilkul {$custName} ji!* Hum aapka pichhla order *{$itemLabel}*{$specLine} (Ref: *{$code}*) turant repeat kar sakte hain.\n\nBas yeh confirm kar dijiye:\n• Kya *same purana design aur quantity* rakhni hai?\n• Ya quantity/size/text me koi update chahiye?\n\nBatate hi hamari Sales team naya order start kar degi!";
+        }
+        return "🔄 *Sure, {$custName}!* We can quickly repeat your previous order for *{$itemLabel}*{$specLine} (Ref: *{$code}*).\n\nPlease confirm:\n• Keep the *same design & quantity*?\n• Or would you like any updates to quantity, size, or text?\n\nReply with your confirmation and our Sales team will get it started right away!";
+    }
+
+    // 2. Explicit New Product / Printing Requirement Inquiry (evaluated BEFORE status unless explicitly asking status!)
+    if (!$isAskingStatus) {
+        if (preg_match('/(flex|banner|vinyl|board|hoarding|फ्लेक्स|बैनर)/iu', $p)) {
+            if ($lang === 'hi') {
+                return "🖨️ *printingtask फ्लेक्स और बैनर प्रिंटिंग*\n\nनमस्ते! जी बिल्कुल, हम सभी प्रकार के *Flex Banner, Star Flex, Vinyl और Glow Sign Board* बनाते हैं।\n\nसही रेट और समय बताने के लिए कृपया ये 3 जानकारी भेजें:\n• *साइज (Size):* जैसे 10x4 फीट या 6x3 फीट\n• *क्वालिटी और क्वांटिटी:* Normal Flex, Star Flex या Vinyl (कितने पीस?)\n• *डिजाइन:* क्या आपके पास डिजाइन तैयार है या हम बनाएं?\n\n👉 आप यहीं मैटर या सैंपल फोटो भेज सकते हैं!";
+            }
+            if ($lang === 'hinglish') {
+                return "🖨️ *printingtask Flex & Banner Printing*\n\nNamaste! Ji bilkul, hum har tarah ke *Flex Banner, Star Flex, Vinyl aur Glow Sign Board* print karte hain.\n\nExact rate batane ke liye bas yeh details bhej dijiye:\n• *Size (Feet me):* jaise 10x4 ft ya 6x3 ft\n• *Quality & Qty:* Normal Flex, Star Flex ya Vinyl (kitne pcs?)\n• *Design:* Aapke paas design ready hai ya hum banayein?\n\n👉 Aap apna matter ya sample photo yahin bhej sakte hain!";
+            }
+            return "🖨️ *printingtask Flex & Banner Printing*\n\nWe'd love to print your *Flex / Banner*! We offer *Normal Flex, Star Flex, Vinyl, and Glow Sign Boards*.\n\nPlease share these details for an accurate quote:\n• *Size in feet* (e.g., 10x4 ft or 6x3 ft)\n• *Quantity & Quality* (Normal Flex / Star Flex / Vinyl)\n• *Design:* Do you have print-ready artwork or should our designer create it?\n\n👉 Share your text, logo, or sample image right here!";
+        }
+
+        if (preg_match('/(visiting card|business card|poster|flyer|pamphlet|brochure|wedding|shadi|bill book|letterhead|stamp|sticker|document|binding|विजिटिंग|पोस्टर|पम्फलेट|शादी|बिल बुक|डॉक्यूमेंट)/iu', $p)) {
+            if ($lang === 'hi') {
+                return "🖨️ *printingtask प्रिंटिंग और डिजाइन सेवा*\n\nजी बिल्कुल! हम सभी प्रकार की कमर्शियल प्रिंटिंग और कस्टम डिजाइन करते हैं।\n\nसटीक कोटेशन के लिए कृपया बताएं:\n• *प्रोडक्ट और पेपर/क्वालिटी:* (जैसे Matte/Glossy/Velvet कार्ड, A3/A4 पोस्टर आदि)\n• *साइज और क्वांटिटी:* कितने पीस चाहिए?\n• *डिजाइन:* तैयार फाइल भेजेंगे या नया डिजाइन बनवाना है?\n\n👉 अपनी डिटेल्स यहीं शेयर करें!";
+            }
+            if ($lang === 'hinglish') {
+                return "🖨️ *printingtask Printing & Custom Design*\n\nJi bilkul! Hum best quality me print aur design karte hain.\n\nExact rate ke liye bas yeh details batayein:\n• *Item & Quality/Paper:* jaise Matte/Glossy/Velvet, A3/A4 size\n• *Quantity:* kitne pieces chahiye?\n• *Design:* Ready file hai ya hum design banayein?\n\n👉 Apna matter ya photo yahin share kar dijiye!";
+            }
+            return "🖨️ *printingtask Printing & Custom Design*\n\nWe'd be happy to help with this print job!\n\nPlease share a few details so our Sales team can quote right away:\n• *Exact Item, Size & Finish/Paper* (e.g., Matte/Glossy 300gsm, A3, etc.)\n• *Quantity* & *Target Due Date*\n• *Artwork:* Print-ready file or custom design needed?\n\n👉 Send your text, logo, or reference right here!";
+        }
+    }
+
+    // 3. Explicit Order Status / Tracking / Bill / Delivery Inquiry
+    if ($isAskingStatus || ($hasOrder && preg_match('/\b(order update|order progress|order track)\b/i', $p))) {
+        if ($hasOrder) {
+            return wfBuildOrderStatusSummary($latestOrder, $lang);
+        }
+        if ($lang === 'hi') {
+            return "📦 अभी तक आपका कोई कन्फर्म ऑर्डर हमारे सिस्टम में नहीं बना है।\n\nकृपया बताएं आपको क्या प्रिंट करवाना है (साइज और क्वांटिटी के साथ) ताकि हमारी सेल्स टीम आपका ऑर्डर शुरू कर सके!";
+        }
+        if ($lang === 'hinglish') {
+            return "📦 Abhi aapka koi confirmed order system me create nahi hua hai.\n\nKripya apna printing ka kaam, size aur quantity batayein taaki hamari Sales team aapka order start kar sake!";
+        }
+        return "📦 You don't have a confirmed printing order in our system yet.\n\nPlease share what you'd like to print (item, size, quantity, and deadline) so our Sales Executive can create your order!";
+    }
+
+    // 4. Edit / Change request on an active order
+    if ($isActiveOrder && preg_match('/\b(change|changes|edit|modify|correction|badalna|add more|increase|reduce|update specs|update qty|galat|fix)\b/iu', $p)) {
+        $itemLabel = wfFormatOrderItemLabel($latestOrder);
+        $code = $latestOrder['order_code'];
+        if ($lang === 'hi') {
+            return "✏️ *बिल्कुल!* हमें आपका बदलाव का अनुरोध मिल गया है (ऑर्डर *{$code}* — *{$itemLabel}*)।\n\nकृपया सही-सही बदलाव लिखकर भेजें (जैसे नया साइज, क्वांटिटी, टेक्स्ट या फोटो), हमारी टीम तुरंत आपका ऑर्डर अपडेट कर देगी!";
+        }
+        if ($lang === 'hinglish') {
+            return "✏️ *Bilkul!* Aapke order *{$code}* (*{$itemLabel}*) me changes note karne ke liye hum ready hain.\n\nKripya exact details bhej dijiye (kya size, quantity, text ya design change karna hai) — hamari team turant order update kar degi!";
+        }
+        return "✏️ *Got it!* We can help update your ongoing order *{$code}* (*{$itemLabel}*).\n\nPlease reply with the exact changes needed (updated quantity, size, text, colors, or billing details), and our team will update it right away!";
+    }
+
+    // 5. Human agent escalation
+    if (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me|baat karni|baat karo|बात)/iu', $p)) {
+        if ($lang === 'hi' || $lang === 'hinglish') {
+            return "👤 *printingtask सपोर्ट टीम से जुड़ रहे हैं*\n\nहमने आपका मैसेज हमारी टीम को भेज दिया है। हमारे एजेंट/डिजाइनर जल्द ही आपसे यहीं बात करेंगे!\n\nआप तब तक अपनी डिटेल्स या फाइल यहाँ भेज सकते हैं।";
+        }
+        return "👤 *Connecting to printingtask Support Team*\n\nI've flagged this conversation for our team. A human specialist is reviewing your message and will respond here shortly.\n\nFeel free to share any files or order details in the meantime!";
+    }
+
+    // 6. Appointment / Booking
+    if (preg_match('/(book|appointment|schedule|reserve|slot|meeting)/i', $p)) {
+        return "📅 *printingtask Booking Request*\n\nThank you for contacting printingtask! Please reply with your preferred date & time and let us know whether you need a design consultation, print pickup, or custom bulk order discussion.";
+    }
+
+    // 7. Pricing / Rates
+    if (preg_match('/(price|cost|rate|quote|how much|charges|estimate|kitna|paisa|रेट्स|रेट|कितना)/iu', $p)) {
+        if ($lang === 'hi' || $lang === 'hinglish') {
+            return "💰 *printingtask प्रिंटिंग रेट गाइड*\n\nहमारे शुरुआती रेट्स:\n• *B/W प्रिंटिंग:* ₹2 / पेज\n• *कलर प्रिंटिंग:* ₹10 / पेज\n• *स्पाइरल बाइंडिंग:* ₹35 से शुरू\n• *फ्लेक्स बैनर, विजिटिंग कार्ड्स, पोस्टर, शादी कार्ड, बिल बुक:* साइज और क्वांटिटी के हिसाब से बेस्ट रेट\n\n👉 आपको क्या प्रिंट करवाना है, साइज और क्वांटिटी क्या रहेगी? बताइए, हम तुरंत कोटेशन भेजते हैं!";
+        }
+        return "💰 *printingtask Pricing Guide*\n\nHere is our standard rate breakdown:\n• *B/W Printing:* ₹2 / page\n• *Color Printing:* ₹10 / page\n• *Spiral Binding:* Starting at ₹35\n• *Flex Banners, Visiting Cards, Posters & Wedding Cards:* Custom sizing & bulk rates available\n\n👉 Tell us what you'd like to print (size & quantity) for an exact quote!";
+    }
+
+    // 8. Greeting (Hi / Hello / Namaste)
+    if (preg_match('/^(hi|hii+|hello|hey|namaste|namaskar|good morning|good afternoon|good evening|नमस्ते|हेलो)[\s!.,?]*$/iu', $p) || preg_match('/\b(hi|hello|hey|namaste|good morning|good evening|नमस्ते|हेलो)\b/iu', $p)) {
+        return wfBuildContextualGreeting($latestOrder, $lang);
+    }
+
+    // 9. Context-aware General Fallback
+    if ($hasOrder && $stage === 'completed') {
+        $custName = trim((string)($latestOrder['customer_name'] ?? 'Customer')) ?: 'Customer';
+        $itemLabel = wfFormatOrderItemLabel($latestOrder);
+        list($repeatItem, $crossSell) = wfSuggestComplementaryServices($latestOrder, $lang);
+        if ($lang === 'hi' || $lang === 'hinglish') {
+            return "🙏 धन्यवाद *{$custName}* जी! आपका पिछला ऑर्डर *{$itemLabel}* पहले ही कम्प्लीट हो चुका है।\n\nक्या आप *{$repeatItem}* का दोबारा ऑर्डर करना चाहते हैं या कुछ नया प्रिंट (जैसे *{$crossSell}*) बनवाना चाहते हैं? कृपया डिटेल्स भेजें!";
+        }
+        return "Thank you for messaging *printingtask*, *{$custName}*! 📄\n\nSince your previous *{$itemLabel}* order is already completed, let us know if you'd like to *repeat* it or start a new print job (such as *{$crossSell}*). Our team will assist right away!";
+    }
+
+    if ($isActiveOrder) {
+        $code = $latestOrder['order_code'];
+        $itemLabel = wfFormatOrderItemLabel($latestOrder);
+        if ($lang === 'hi' || $lang === 'hinglish') {
+            return "🙏 धन्यवाद! हमें आपका मैसेज मिल गया है। यह आपकी मौजूदा ऑर्डर *{$code}* (*{$itemLabel}*) के रिकॉर्ड में जुड़ गया है।\n\nअगर आप इस ऑर्डर में कोई बदलाव करवाना चाहते हैं या कोई नया प्रिंट (फ्लेक्स/पोस्टर/कार्ड) चाहते हैं तो कृपया डिटेल्स बताएं — हमारी टीम तुरंत रिप्लाई करेगी!";
+        }
+        return "Thank you for contacting *printingtask*! 📄\n\nWe've received your message alongside your active order *{$code}* (*{$itemLabel}*). If this is an update/change for your order or a new printing request, just share the details and our team will assist right away!";
+    }
+
+    if ($lang === 'hi' || $lang === 'hinglish') {
+        return "🙏 *printingtask* में संपर्क करने के लिए धन्यवाद!\n\nहमें आपका मैसेज मिल गया है। कृपया बताएं आपको क्या प्रिंट करवाना है (जैसे *फ्लेक्स बैनर, विजिटिंग कार्ड, पोस्टर, शादी कार्ड, बिल बुक*) और साइज/क्वांटिटी क्या रहेगी — हमारी टीम तुरंत रिप्लाई करेगी!";
+    }
+
+    return "Thank you for contacting *printingtask*! 📄\n\nWe have received your message. Please let us know what you'd like to print (Flex Banners, Visiting Cards, Posters, Bill Books, or Documents) along with size & quantity, and our team will help right away!";
 }
 
 function wfUpdateOrder($db, $orderId, array $data, array $actorUser, array $env) {

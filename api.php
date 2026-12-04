@@ -41,17 +41,12 @@ function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile
     $t0 = microtime(true);
     $ctxBlock = trim((string)$orderContextText);
     if ($ctxBlock === '' && is_array($latestOrder) && !empty($latestOrder['order_code'])) {
-        $stLabel = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
-        $ctxBlock = "LIVE CUSTOMER ORDER STATUS:\n- Order Code: {$latestOrder['order_code']}\n- Title: {$latestOrder['title']}\n- Current Stage: {$stLabel}\n- Assigned To: " . ($latestOrder['current_assignee_name'] ?: 'Sales Team');
+        $ctxBlock = wfBuildAiOrderContext(null, '', $latestOrder);
     }
 
     if (!empty($apiKey)) {
         $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-        $systemPrompt = "You are the friendly, helpful WhatsApp Customer Support, Sales & Order Status Representative for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL ORDER STATUS & WORKFLOW RULE:\n- If LIVE CUSTOMER ORDER DATABASE STATUS is provided below, you HAVE REAL-TIME ACCESS to that customer's order! Whenever they ask about order status, stage, progress, designer, bill, invoice, tracking, or delivery, ALWAYS reply with their exact Order Code, Title, Current Stage, Assigned Team Member, and Billing/Tracking details from the data below — NEVER claim you cannot check order status.\n- If their order is 'completed', thank them warmly and offer assistance with any repeat or new printing order.\n- If they ask for changes to an active order, note their exact requested changes clearly and reassure them our team will update the order.\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'mera order kahan tak pahuncha'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nPRINTING SERVICES & GUIDANCE:\n- Flex & Banners (Normal Flex, Star Flex, Backlit, Vinyl, Glow Sign): Ask for *size in feet* (e.g., 10x4 ft), quantity, and whether design is ready.\n- Visiting Cards (Matte, Glossy, Velvet, Gold Foil), Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards.\n- Document Printing: B/W ₹2/page, Color ₹10/page, Spiral Binding ₹35+.\n- Keep replies concise, warm, and formatted with WhatsApp *bold* and bullet points. Invite them to share their design file or text details right here.";
-
-        if ($ctxBlock !== '') {
-            $systemPrompt .= "\n\n" . $ctxBlock;
-        }
+        $systemPrompt = wfBuildAiSystemPrompt($ctxBlock, 'support');
 
         $payload = json_encode([
             "model" => $model ?: 'llama-3.3-70b-versatile',
@@ -85,42 +80,7 @@ function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile
         }
     }
 
-    // Smart Multilingual Keyword Fallback
-    $p = mb_strtolower(trim($userPrompt), 'UTF-8');
-    $isDevanagari = preg_match('/[\x{0900}-\x{097F}]/u', $userPrompt);
-    $isHinglish = preg_match('/\b(muje|mujhe|bana|banwana|banao|karwana|chahiye|kitna|kya|kaise|hai|hain|paisa|rupay|bhai|sir|ji|shadi|karna|dena|bhejo|dikhao|mera|meri|kahan|kab|hua|gaya)\b/i', $p);
-    $lang = $isDevanagari ? 'hi' : ($isHinglish ? 'hinglish' : 'en');
-    $reply = "";
-
-    if (preg_match('/(status|track|order|update|progress|ready|kab|kahan|kitna time|complete|dispatch|deliver|bill|invoice|kya hua|ban gaya|print hua|pahuncha|स्टेटस|ऑर्डर|कहाँ|कब|रेडी|बिल|डिलीवरी)/iu', $p)) {
-        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
-            $reply = wfBuildOrderStatusSummary($latestOrder, $lang);
-        } elseif ($isDevanagari) {
-            $reply = "📦 अभी तक आपका कोई कन्फर्म ऑर्डर हमारे सिस्टम में नहीं बना है (आपकी चैट अभी *Lead Inquiry* स्टेज में है)।\n\nकृपया अपना प्रिंटिंग काम, साइज और क्वांटिटी बताएं ताकि हमारी सेल्स टीम आपका ऑर्डर बना सके!";
-        } elseif ($isHinglish) {
-            $reply = "📦 Abhi aapka koi confirmed order system me create nahi hua hai (aap abhi *Lead Inquiry* stage me hain).\n\nKripya apna printing ka kaam, size aur quantity batayein taaki hamari Sales team aapka order create kar sake!";
-        } else {
-            $reply = "📦 You don't have a confirmed printing order created in our system yet (your inquiry is currently in *Lead Inquiry* stage).\n\nPlease share your printing item, size, quantity, and deadline so our Sales Executive can create your order!";
-        }
-    } elseif (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me|baat karni|baat karo|बात)/iu', $p)) {
-        $reply = ($isDevanagari || $isHinglish)
-            ? "👤 *printingtask सपोर्ट टीम से जुड़ रहे हैं*\n\nहमने आपका मैसेज हमारी टीम को भेज दिया है। हमारे एजेंट जल्द ही आपसे यहीं बात करेंगे!"
-            : "👤 *Connecting to printingtask Support Team*\n\nI've flagged this conversation for our team. A human specialist is reviewing your message and will respond here shortly.\n\nFeel free to share any files or order details in the meantime!";
-    } elseif (preg_match('/(book|appointment|schedule|reserve|slot|meeting)/i', $p)) {
-        $reply = "📅 *printingtask Booking Request*\n\nThank you for contacting printingtask! I've logged your request.\n\n• Please reply with your preferred date and time\n• Specify if you need printing, consultation, or custom tasks\n\nOur team will confirm your slot right away!";
-    } elseif (preg_match('/(price|cost|rate|quote|how much|charges|estimate|kitna|paisa|रेट्स|रेट|कितना)/iu', $p)) {
-        $reply = "💰 *printingtask Pricing Guide*\n\nHere is our standard rate breakdown:\n• *B/W Printing:* ₹2 / page\n• *Color Printing:* ₹10 / page\n• *Spiral Binding:* Starting at ₹35\n• *Posters & Banners:* Custom sizing available\n\n👉 Send us your file or specs for an exact quote!";
-    } elseif (preg_match('/(hi|hello|hey|namaste|good morning|good evening|नमस्ते|हेलो)/iu', $p)) {
-        $activeNote = '';
-        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
-            $stLbl = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
-            $activeNote = "\n\n📦 *Your Order {$latestOrder['order_code']}* ({$latestOrder['title']}) is currently at: *{$stLbl}*.";
-        }
-        $reply = "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Document & Color Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!" . $activeNote;
-    } else {
-        $reply = "Thank you for contacting *printingtask*! 📄\n\nWe have received your message. A customer support representative will assist you with your printing order or inquiry right away. If you have a document or photo to print, feel free to send it here!";
-    }
-
+    $reply = wfBuildRuleBasedAiReply($userPrompt, $latestOrder);
     $latency = round((microtime(true) - $t0) * 1000, 1);
     return [$reply, "Smart Rule Engine", $latency];
 }

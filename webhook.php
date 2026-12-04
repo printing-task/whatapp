@@ -20,22 +20,17 @@ require_once __DIR__ . '/workflow.php';
 $env = loadAppEnv($envFile);
 $verifyToken = $env['WHATSAPP_VERIFY_TOKEN'] ?? ($env['VERIFY_TOKEN'] ?? 'whatsapp_groq_bot_secret_123');
 
-// 3. Smart Printingtask Requirement-Gathering AI / Fallback Logic
+// 3. Smart Printingtask Order-Aware AI / Fallback Logic
 function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile', $latestOrder = null, $orderContextText = '') {
     $ctxBlock = trim((string)$orderContextText);
     if ($ctxBlock === '' && is_array($latestOrder) && !empty($latestOrder['order_code'])) {
-        $stLabel = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
-        $ctxBlock = "LIVE CUSTOMER ORDER STATUS:\n- Order Code: {$latestOrder['order_code']}\n- Title: {$latestOrder['title']}\n- Current Stage: {$stLabel}\n- Assigned To: " . ($latestOrder['current_assignee_name'] ?: 'Sales Team');
+        $ctxBlock = wfBuildAiOrderContext(null, '', $latestOrder);
     }
 
     // If Groq API key is configured, call Groq
     if (!empty($apiKey) && strpos($apiKey, 'gsk_your') === false) {
         $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-        $systemPrompt = "You are the friendly WhatsApp Customer Support & Order Status Assistant for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL WORKFLOW RULE:\n- For new inquiries: collect complete printing requirements so our **Sales Executive** can review pricing and approve the order for our Designer. NEVER approve or confirm final orders or billing discounts yourself.\n- For existing/completed orders: you HAVE REAL-TIME ACCESS to the live order status block below. When a customer asks about their order status, stage, progress, designer, bill, invoice, or delivery, ALWAYS quote the exact Order Code, Job Title, Current Stage, Assigned Team Member, and Bill/Tracking info from the live data below — NEVER say you don't have access to their order status!\n- If the customer asks to modify specs/qty or request changes on an active order, note the exact requested changes politely and assure them our team is reviewing and updating the order.\n- If their latest order is 'completed', thank them and offer to start a fresh/repeat order if needed.\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'mera order kahan tak pahuncha', 'order status kya hai'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nREQUIREMENTS TO COLLECT FOR NEW ORDERS:\n- Product / Service (Flex & Banners, Poster, Visiting Cards, Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards, Document Printing)\n- Exact Size (e.g. 10x4 ft, A4, A3) & Material/Quality (Normal Flex, Star Flex, Vinyl, Matte/Glossy/Velvet)\n- Quantity & Deadline / Due Date\n- Text content, logo, or reference image/PDF (invite them to upload here)";
-
-        if ($ctxBlock !== '') {
-            $systemPrompt .= "\n\n" . $ctxBlock;
-        }
+        $systemPrompt = wfBuildAiSystemPrompt($ctxBlock, 'webhook');
 
         $payload = json_encode([
             "model" => $model,
@@ -66,72 +61,7 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile',
         }
     }
 
-    // Smart Multilingual Fallback (Hindi / Hinglish / English)
-    $p = mb_strtolower(trim($userPrompt), 'UTF-8');
-    $isDevanagari = preg_match('/[\x{0900}-\x{097F}]/u', $userPrompt);
-    $isHinglish = preg_match('/\b(muje|mujhe|bana|banwana|banao|karwana|chahiye|kitna|kya|kaise|hai|hain|paisa|rupay|bhai|sir|ji|shadi|karna|dena|bhejo|dikhao|mera|meri|kahan|kab|hua|gaya)\b/i', $p);
-    $lang = $isDevanagari ? 'hi' : ($isHinglish ? 'hinglish' : 'en');
-
-    if (preg_match('/(status|track|order|update|progress|ready|kab|kahan|kitna time|complete|dispatch|deliver|bill|invoice|kya hua|ban gaya|print hua|pahuncha|स्टेटस|ऑर्डर|कहाँ|कब|रेडी|बिल|डिलीवरी)/iu', $p)) {
-        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
-            return wfBuildOrderStatusSummary($latestOrder, $lang);
-        }
-        if ($isDevanagari) {
-            return "📦 अभी तक आपका कोई कन्फर्म ऑर्डर हमारे सिस्टम में नहीं बना है (आपकी चैट अभी *Lead Inquiry* स्टेज में है)।\n\nकृपया अपना प्रिंटिंग काम, साइज और क्वांटिटी बताएं ताकि हमारी सेल्स टीम आपका ऑर्डर बना सके!";
-        }
-        if ($isHinglish) {
-            return "📦 Abhi aapka koi confirmed order system me create nahi hua hai (aap abhi *Lead Inquiry* stage me hain).\n\nKripya apna printing ka kaam, size aur quantity batayein taaki hamari Sales team aapka order create kar sake!";
-        }
-        return "📦 You don't have a confirmed printing order created in our system yet (your inquiry is currently in *Lead Inquiry* stage).\n\nPlease share your printing item, size, quantity, and deadline so our Sales Executive can create and confirm your order!";
-    }
-
-    if (preg_match('/(flex|banner|vinyl|board|hoarding|poster|फ्लेक्स|बैनर)/iu', $p)) {
-        if ($isDevanagari) {
-            return "🖨️ *printingtask फ्लेक्स और बैनर प्रिंटिंग*\n\nनमस्ते! जी बिल्कुल, हम सभी प्रकार के *Flex Banner, Star Flex, Vinyl और Glow Sign Board* बनाते हैं।\n\nकृपया ये 3 जानकारी भेजें ताकि हम आपको सही रेट बता सकें:\n• *साइज (Size):* जैसे 10x4 फीट या 6x3 फीट\n• *क्वालिटी:* Normal Flex या Star Flex\n• *डिजाइन:* क्या आपके पास डिजाइन तैयार है या हम बनाएं?\n\n👉 आप यहीं WhatsApp पर मैटर या फोटो भेज सकते हैं!";
-        }
-        if ($isHinglish) {
-            return "🖨️ *printingtask Flex & Banner Printing*\n\nNamaste! Ji bilkul, hum har tarah ke *Flex Banner, Star Flex, Vinyl aur Glow Sign Board* print karte hain.\n\nExact rate batane ke liye bas yeh 3 details bhej dijiye:\n• *Size (Feet me):* jaise 10x4 ft ya 6x3 ft\n• *Quality:* Normal Flex ya Star Flex\n• *Design:* Aapke paas design ready hai ya hum design banayein?\n\n👉 Aap apna matter ya sample photo yahin WhatsApp par bhej sakte hain!";
-        }
-        return "🖨️ *printingtask Flex & Banner Printing*\n\nYes! We print *Normal Flex, Star Flex, Vinyl, and Glow Sign Boards*.\n\nPlease share:\n• *Size in feet* (e.g., 10x4 ft)\n• *Quantity & Quality* (Normal / Star Flex)\n• *Design:* Ready file or custom design needed?\n\n👉 Send your details or file right here for an instant quote!";
-    }
-
-    if (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me|baat karni|baat karo|बात)/iu', $p)) {
-        if ($isDevanagari || $isHinglish) {
-            return "👤 *printingtask सपोर्ट टीम से जुड़ रहे हैं*\n\nहमने आपका मैसेज हमारी टीम को भेज दिया है। हमारे डिजाइनर/एजेंट जल्द ही आपसे यहीं बात करेंगे!\n\nआप तब तक अपनी प्रिंटिंग डिटेल्स या फाइल यहाँ भेज सकते हैं।";
-        }
-        return "👤 *Connecting to printingtask Support Team*\n\nI've flagged this conversation for our team. A human specialist is reviewing your message and will respond here shortly.\n\nFeel free to share any files or order details in the meantime!";
-    }
-
-    if (preg_match('/(book|appointment|schedule|reserve|slot|meeting)/i', $p)) {
-        return "📅 *printingtask Booking Request*\n\nThank you for contacting printingtask! I've logged your request.\n\n• Please reply with your preferred date and time\n• Specify if you need printing, consultation, or custom tasks\n\nOur team will confirm your slot right away!";
-    }
-
-    if (preg_match('/(price|cost|rate|quote|how much|charges|estimate|kitna|paisa|रेट्स|रेट|कितना)/iu', $p)) {
-        if ($isDevanagari || $isHinglish) {
-            return "💰 *printingtask प्रिंटिंग रेट गाइड*\n\nहमारे शुरुआती रेट्स:\n• *B/W प्रिंटिंग:* ₹2 / पेज\n• *कलर प्रिंटिंग:* ₹10 / पेज\n• *स्पाइरल बाइंडिंग:* ₹35 से शुरू\n• *विजिटिंग कार्ड, फ्लेक्स बैनर, शादी कार्ड, बिल बुक:* साइज और क्वांटिटी के हिसाब से बेस्ट रेट\n\n👉 आपको क्या प्रिंट करवाना है और कितनी क्वांटिटी चाहिए? बताइए, हम तुरंत कोटेशन भेजते हैं!";
-        }
-        return "💰 *printingtask Pricing Guide*\n\nHere is our standard rate breakdown:\n• *B/W Printing:* ₹2 / page\n• *Color Printing:* ₹10 / page\n• *Spiral Binding:* Starting at ₹35\n• *Flex Banners, Visiting Cards & Wedding Cards:* Custom sizing available\n\n👉 Send us your file or specs for an exact quote!";
-    }
-
-    if (preg_match('/(hi|hello|hey|namaste|good morning|good evening|नमस्ते|हेलो)/iu', $p)) {
-        $activeNote = '';
-        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
-            $stLbl = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
-            $activeNote = ($isDevanagari || $isHinglish)
-                ? "\n\n📦 *आपका ऑर्डर {$latestOrder['order_code']}* ({$latestOrder['title']}) अभी *{$stLbl}* स्टेज पर है।"
-                : "\n\n📦 *Your Order {$latestOrder['order_code']}* ({$latestOrder['title']}) is currently at: *{$stLbl}*.";
-        }
-        if ($isDevanagari || $isHinglish) {
-            return "👋 *नमस्ते! printingtask में आपका स्वागत है*\n\nबताइए आज हम आपकी क्या मदद कर सकते हैं?\n• 🖨️ फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, पम्फलेट\n• 📄 डॉक्यूमेंट प्रिंटिंग और बाइंडिंग\n• 📦 ऑर्डर स्टेटस और डिलीवरी\n\nअपनी जरूरत या फाइल यहीं भेजें!" . $activeNote;
-        }
-        return "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Flex Banners, Visiting Cards & Document Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!" . $activeNote;
-    }
-
-    if ($isDevanagari || $isHinglish) {
-        return "🙏 *printingtask* में संपर्क करने के लिए धन्यवाद!\n\nहमें आपका मैसेज मिल गया है। कृपया बताएं आपको क्या प्रिंट करवाना है (जैसे *फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, बिल बुक*) और साइज/क्वांटिटी क्या रहेगी — हमारी टीम तुरंत रिप्लाई करेगी!";
-    }
-
-    return "Thank you for contacting *printingtask*! 📄\n\nWe have received your message. A customer support representative will assist you with your printing order or inquiry right away. If you have a document or photo to print, feel free to send it here!";
+    return wfBuildRuleBasedAiReply($userPrompt, $latestOrder);
 }
 
 // 4. Send Message via Meta WhatsApp Cloud API
