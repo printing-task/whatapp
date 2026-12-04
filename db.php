@@ -608,8 +608,20 @@ function getAppDb($env, $sqlitePath) {
 function dbUpsertContactSettings($db, $phone, array $fields) {
     if (!$db || empty($phone) || empty($fields)) return false;
     $allowed = ['bot_enabled', 'assigned_agent', 'assigned_sales_id', 'tags', 'notes'];
+
+    $norm = dbNormalizePhone($phone);
+    $targetPhone = $phone;
+    try {
+        $exStmt = $db->prepare("SELECT phone_number FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? LIMIT 1");
+        $exStmt->execute([$norm, $phone]);
+        $existing = $exStmt->fetchColumn();
+        if ($existing !== false && $existing !== '') {
+            $targetPhone = $existing;
+        }
+    } catch (Exception $e) {}
+
     $cols = ['phone_number'];
-    $vals = [$phone];
+    $vals = [$targetPhone];
     $updates = [];
 
     foreach ($fields as $k => $v) {
@@ -634,7 +646,14 @@ function dbUpsertContactSettings($db, $phone, array $fields) {
         $sql = "INSERT INTO contact_settings ({$colList}) VALUES ({$placeholders}) ON CONFLICT(phone_number) DO UPDATE SET {$updateSql}";
     }
     $stmt = $db->prepare($sql);
-    return $stmt->execute($vals);
+    $ok = $stmt->execute($vals);
+    if ($ok && $norm !== '') {
+        try {
+            $delStmt = $db->prepare("DELETE FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? AND phone_number != ?");
+            $delStmt->execute([$norm, $targetPhone]);
+        } catch (Exception $e) {}
+    }
+    return $ok;
 }
 
 function dbUpsertMetaConversation($db, $phone, array $data, $mode = 'expiration') {

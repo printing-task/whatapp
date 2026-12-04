@@ -984,7 +984,7 @@ function wfDispatchAndComplete($db, $orderId, array $actorUser, array $env, arra
         $uStmt->execute([$tracking, $address, $dispUserId, $now, $now, $now, $orderId]);
 
         wfLogStageHistory($db, $orderId, 'dispatch', 'completed', 'order_completed', $actorUser, $dispUserId, trim($dispData['notes'] ?? 'Bill & order delivered — Order completed.'));
-        wfSyncContactStageTag($db, $order['phone_number'], 'Completed', $order['sales_name'] ?: $actorUser['name'], true);
+        wfSyncContactStageTag($db, $order['phone_number'], 'Completed', $order['sales_name'] ?: $actorUser['name'], false);
 
         $fallback = "🎉 Thank you {{name}}! Your printing order *{{order_code}}* ({{title}}) is now completed and delivered. Thank you for choosing *printingtask*!";
         $msgText = wfRenderTemplate($db, 'completed', [
@@ -1029,4 +1029,301 @@ function wfDispatchAndComplete($db, $orderId, array $actorUser, array $env, arra
     wfSyncContactStageTag($db, $order['phone_number'], 'Dispatched (Bill Sent)', $actorUser['name'], true);
 
     return [true, 'Dispatch & Bill handover notification sent to customer!', getOrderById($db, $orderId)];
+}
+
+function wfBuildOrderStatusSummary(array $order, $lang = 'en') {
+    $stage = $order['stage'] ?? 'pending_approval';
+    $meta = $order['stage_meta'] ?? getOrderStageMeta($stage);
+    $custName = trim((string)($order['customer_name'] ?? 'Customer')) ?: 'Customer';
+    $code = trim((string)($order['order_code'] ?? ''));
+    $title = trim((string)($order['title'] ?? 'Printing Order'));
+    $service = trim((string)($order['service_type'] ?? 'General Printing'));
+    $qty = trim((string)($order['quantity'] ?? ''));
+    $size = trim((string)($order['size_specs'] ?? ''));
+    $assignee = trim((string)($order['current_assignee_name'] ?? ''));
+    $dueDate = trim((string)($order['due_date'] ?? ''));
+    $inv = trim((string)($order['invoice_number'] ?? ''));
+    $tracking = trim((string)($order['dispatch_tracking'] ?? ''));
+    $estAmt = (float)($order['estimated_amount'] ?? 0);
+    $finalAmt = (float)($order['final_bill_amount'] ?? 0);
+    $advAmt = (float)($order['advance_paid'] ?? 0);
+    $balAmt = (float)($order['balance_due'] ?? 0);
+
+    $stageDescMap = [
+        'en' => [
+            'lead' => 'Inquiry received and logged with our Sales team.',
+            'pending_approval' => 'Pending final review & approval from our Sales team.',
+            'waiting_designer' => 'Order approved and in queue — next available Designer will start shortly.',
+            'designing' => 'Currently in Designing. Our designer is preparing your artwork.',
+            'design_approval_sent' => 'Design draft has been sent to you for final approval before printing.',
+            'production' => 'In Printing & Production on our press machines.',
+            'accounts' => 'Printing is complete! Our Accounts team is finalizing your bill/invoice.',
+            'dispatch' => 'Your order & bill are with Dispatch / out for delivery.',
+            'completed' => 'Order delivered & completed! Thank you for printing with us.',
+            'rejected' => 'This order was marked closed/declined by Sales.',
+        ],
+        'hinglish' => [
+            'lead' => 'Aapki inquiry Sales team ke paas log ho chuki hai.',
+            'pending_approval' => 'Aapka order abhi Sales review & approval ke liye pending hai.',
+            'waiting_designer' => 'Order approve ho chuka hai aur queue me hai — agle free Designer ko assign hone wala hai.',
+            'designing' => 'Aapka order abhi *Designing* me hai. Hamare designer artwork par kaam kar rahe hain.',
+            'design_approval_sent' => 'Aapke design ka draft final approval ke liye bheja ja chuka hai (reply APPROVE karke printing start karwayein).',
+            'production' => 'Aapka order abhi *Printing & Production* me chhap raha hai.',
+            'accounts' => 'Printing complete ho chuki hai! Accounts team aapka final bill bana rahi hai.',
+            'dispatch' => 'Aapka order aur bill *Dispatch* ke paas hai (delivery/handover ke liye ready).',
+            'completed' => 'Aapka order deliver aur *Complete* ho chuka hai! Hamare saath kaam karne ke liye dhanyavaad.',
+            'rejected' => 'Yeh order Sales review me cancel/close kiya gaya hai.',
+        ],
+        'hi' => [
+            'lead' => 'आपकी पूछताछ सेल्स टीम के पास दर्ज हो चुकी है।',
+            'pending_approval' => 'आपका ऑर्डर अभी सेल्स अप्रूवल के लिए पेंडिंग है।',
+            'waiting_designer' => 'ऑर्डर अप्रूव हो गया है और अगले फ्री डिजाइनर के लिए कतार में है।',
+            'designing' => 'आपका ऑर्डर अभी *डिजाइनिंग* चरण में है। हमारे डिजाइनर आपके डिजाइन पर काम कर रहे हैं।',
+            'design_approval_sent' => 'फाइनल डिजाइन अप्रूवल के लिए आपको भेजा जा चुका है। प्रिंटिंग शुरू करने के लिए कृपया *APPROVE* लिखकर भेजें।',
+            'production' => 'आपका ऑर्डर अभी *प्रिंटिंग और प्रोडक्शन* में है।',
+            'accounts' => 'प्रिंटिंग पूरी हो चुकी है! अकाउंट्स टीम आपका फाइनल बिल तैयार कर रही है।',
+            'dispatch' => 'आपका ऑर्डर और बिल *डिस्पैच* विभाग में डिलीवरी के लिए तैयार है।',
+            'completed' => 'आपका ऑर्डर डिलीवर और *पूरा (Completed)* हो चुका है! printingtask को चुनने के लिए धन्यवाद।',
+            'rejected' => 'यह ऑर्डर सेल्स समीक्षा के बाद बंद/अस्वीकार किया गया था।',
+        ],
+    ];
+    $langKey = isset($stageDescMap[$lang]) ? $lang : 'en';
+    $stageNote = $stageDescMap[$langKey][$stage] ?? $meta['label'];
+
+    $specBits = [$service];
+    if ($size !== '') $specBits[] = $size;
+    if ($qty !== '') $specBits[] = "Qty: {$qty}";
+    $specsLine = implode(' • ', $specBits);
+
+    if ($langKey === 'hi') {
+        $lines = [
+            "📦 *printingtask लाइव ऑर्डर स्टेटस*",
+            "",
+            "नमस्ते *{$custName}*! आपके ऑर्डर की ताज़ा जानकारी नीचे दी गई है:",
+            "• *ऑर्डर कोड:* {$code}",
+            "• *काम (Job):* {$title} ({$specsLine})",
+            "• *वर्तमान स्टेज:* *{$meta['label']}*",
+            "• *विवरण:* {$stageNote}",
+        ];
+        if ($assignee !== '') $lines[] = "• *जिम्मेदार टीम मेंबर:* {$assignee}";
+        if ($dueDate !== '') $lines[] = "• *डिलीवरी/ड्यू डेट:* {$dueDate}";
+        if ($inv !== '' || $finalAmt > 0) {
+            $lines[] = "• *बिल विवरण:* " . ($inv !== '' ? "Invoice {$inv} | " : '') . "कुल ₹" . number_format($finalAmt, 2, '.', '') . ($balAmt > 0 ? " | बकाया ₹" . number_format($balAmt, 2, '.', '') : ($advAmt > 0 ? " | एडवांस ₹" . number_format($advAmt, 2, '.', '') : " | Paid"));
+        } elseif ($estAmt > 0) {
+            $lines[] = "• *अनुमानित राशि:* ₹" . number_format($estAmt, 2, '.', '');
+        }
+        if ($tracking !== '') $lines[] = "• *डिस्पैच / ट्रैकिंग:* {$tracking}";
+        $lines[] = "";
+        $lines[] = "अगर आप इस ऑर्डर में कोई बदलाव चाहते हैं या नया ऑर्डर देना चाहते हैं, तो यहीं मैसेज करें!";
+        return implode("\n", $lines);
+    }
+
+    if ($langKey === 'hinglish') {
+        $lines = [
+            "📦 *printingtask Live Order Status*",
+            "",
+            "Namaste *{$custName}*! Aapke order ki live update yahan hai:",
+            "• *Order Code:* {$code}",
+            "• *Job:* {$title} ({$specsLine})",
+            "• *Current Stage:* *{$meta['label']}*",
+            "• *Status:* {$stageNote}",
+        ];
+        if ($assignee !== '') $lines[] = "• *Assigned To:* {$assignee}";
+        if ($dueDate !== '') $lines[] = "• *Due Date:* {$dueDate}";
+        if ($inv !== '' || $finalAmt > 0) {
+            $lines[] = "• *Billing:* " . ($inv !== '' ? "Invoice {$inv} | " : '') . "Total ₹" . number_format($finalAmt, 2, '.', '') . ($balAmt > 0 ? " | Balance ₹" . number_format($balAmt, 2, '.', '') : " | Paid");
+        } elseif ($estAmt > 0) {
+            $lines[] = "• *Est. Amount:* ₹" . number_format($estAmt, 2, '.', '');
+        }
+        if ($tracking !== '') $lines[] = "• *Dispatch / Tracking:* {$tracking}";
+        $lines[] = "";
+        $lines[] = "Agar aapko order me koi changes karwane hain ya naya print chahiye, toh yahin reply karein!";
+        return implode("\n", $lines);
+    }
+
+    $lines = [
+        "📦 *printingtask Live Order Status*",
+        "",
+        "Hi *{$custName}*, here is the real-time update on your order:",
+        "• *Order Code:* {$code}",
+        "• *Job:* {$title} ({$specsLine})",
+        "• *Current Stage:* *{$meta['label']}*",
+        "• *Status Detail:* {$stageNote}",
+    ];
+    if ($assignee !== '') $lines[] = "• *Assigned To:* {$assignee}";
+    if ($dueDate !== '') $lines[] = "• *Due Date:* {$dueDate}";
+    if ($inv !== '' || $finalAmt > 0) {
+        $lines[] = "• *Billing:* " . ($inv !== '' ? "Invoice {$inv} | " : '') . "Total ₹" . number_format($finalAmt, 2, '.', '') . ($balAmt > 0 ? " | Balance Due ₹" . number_format($balAmt, 2, '.', '') : " | Paid");
+    } elseif ($estAmt > 0) {
+        $lines[] = "• *Estimated Amount:* ₹" . number_format($estAmt, 2, '.', '');
+    }
+    if ($tracking !== '') $lines[] = "• *Dispatch / Tracking:* {$tracking}";
+    $lines[] = "";
+    $lines[] = "Reply here anytime if you need any changes or would like to place another printing order!";
+    return implode("\n", $lines);
+}
+
+function wfBuildAiOrderContext($db, $phone, $latestOrder = null) {
+    $order = $latestOrder ?: (($db && $phone) ? getLatestOrderForPhone($db, $phone) : null);
+    if (!$order) {
+        return "LIVE CUSTOMER ORDER DATABASE STATUS:\n- No printing order has been created yet for this customer (currently a new Lead Inquiry). Collect complete specs (product, size, material, quantity, deadline, artwork/text).";
+    }
+
+    $meta = $order['stage_meta'] ?? getOrderStageMeta($order['stage'] ?? '');
+    $lines = [
+        "LIVE CUSTOMER ORDER DATABASE STATUS (REAL-TIME FROM CRM DB):",
+        "- Latest Order Code: " . ($order['order_code'] ?: 'N/A'),
+        "- Customer Name: " . ($order['customer_name'] ?: 'Customer'),
+        "- Title / Job: " . ($order['title'] ?: ''),
+        "- Service Type: " . ($order['service_type'] ?: ''),
+        "- Quantity: " . ($order['quantity'] !== '' ? $order['quantity'] : 'Not specified'),
+        "- Size / Material: " . ($order['size_specs'] !== '' ? $order['size_specs'] : 'Not specified'),
+        "- Requirements / Notes: " . ($order['requirements'] !== '' ? $order['requirements'] : 'None'),
+        "- Priority: " . ($order['priority'] ?: 'normal'),
+        "- Due Date: " . ($order['due_date'] !== '' ? $order['due_date'] : 'Not set'),
+        "- CURRENT STAGE: " . ($meta['label'] ?? $order['stage']) . " (stage key: " . ($order['stage'] ?? '') . ")",
+        "- Currently Assigned To: " . ($order['current_assignee_name'] ?: 'Sales Executive / Unassigned'),
+        "- Estimated Amount: ₹" . number_format((float)($order['estimated_amount'] ?? 0), 2, '.', ''),
+    ];
+    if (!empty($order['invoice_number']) || (float)($order['final_bill_amount'] ?? 0) > 0) {
+        $lines[] = "- Invoice No: " . ($order['invoice_number'] ?: 'Pending')
+            . " | Final Bill: ₹" . number_format((float)$order['final_bill_amount'], 2, '.', '')
+            . " | Advance Paid: ₹" . number_format((float)$order['advance_paid'], 2, '.', '')
+            . " | Balance Due: ₹" . number_format((float)$order['balance_due'], 2, '.', '')
+            . " | Bill Status: " . ($order['bill_status'] ?: 'unbilled');
+    }
+    if (!empty($order['dispatch_tracking'])) {
+        $lines[] = "- Dispatch / Tracking: " . $order['dispatch_tracking'];
+    }
+    if (!empty($order['delivery_address'])) {
+        $lines[] = "- Delivery Address: " . $order['delivery_address'];
+    }
+
+    if ($db && !empty($phone)) {
+        try {
+            $clean = dbNormalizePhone($phone);
+            $hStmt = $db->prepare("SELECT order_code, title, stage, updated_at FROM orders WHERE (REPLACE(phone_number, '+', '') = ? OR phone_number = ?) AND id != ? ORDER BY id DESC LIMIT 3");
+            $hStmt->execute([$clean, $phone, (int)$order['id']]);
+            $prevOrders = $hStmt->fetchAll();
+            if (!empty($prevOrders)) {
+                $prevBits = [];
+                foreach ($prevOrders as $po) {
+                    $poMeta = getOrderStageMeta($po['stage'] ?? '');
+                    $prevBits[] = "{$po['order_code']} ({$po['title']} -> {$poMeta['short_label']})";
+                }
+                $lines[] = "- Previous Orders for this customer: " . implode('; ', $prevBits);
+            }
+        } catch (Exception $e) {}
+    }
+
+    return implode("\n", $lines);
+}
+
+function wfUpdateOrder($db, $orderId, array $data, array $actorUser, array $env) {
+    $order = getOrderById($db, $orderId);
+    if (!$order) return [false, 'Order not found.', null];
+
+    if (!canUserAccessOrder($actorUser, $order)) {
+        return [false, 'You do not have permission to edit this order.', null];
+    }
+
+    $role = $actorUser['role'] ?? '';
+    $roleEditable = [
+        'superadmin' => ['customer_name', 'title', 'service_type', 'quantity', 'size_specs', 'requirements', 'estimated_amount', 'priority', 'due_date', 'final_bill_amount', 'advance_paid', 'balance_due', 'invoice_number', 'bill_status', 'dispatch_tracking', 'delivery_address'],
+        'sales' => ['customer_name', 'title', 'service_type', 'quantity', 'size_specs', 'requirements', 'estimated_amount', 'priority', 'due_date', 'final_bill_amount', 'advance_paid', 'balance_due', 'invoice_number', 'bill_status', 'dispatch_tracking', 'delivery_address'],
+        'designer' => ['title', 'quantity', 'size_specs', 'requirements', 'due_date'],
+        'production' => ['title', 'quantity', 'size_specs', 'requirements', 'due_date'],
+        'accounts' => ['title', 'quantity', 'size_specs', 'requirements', 'estimated_amount', 'final_bill_amount', 'advance_paid', 'balance_due', 'invoice_number', 'bill_status'],
+        'dispatch' => ['requirements', 'dispatch_tracking', 'delivery_address', 'due_date'],
+    ];
+    $allowedCols = $roleEditable[$role] ?? [];
+    if (empty($allowedCols)) {
+        return [false, 'Your role cannot edit orders.', null];
+    }
+
+    if (array_key_exists('title', $data) && trim((string)$data['title']) === '') {
+        return [false, 'Order title cannot be empty.', null];
+    }
+
+    $numericCols = ['estimated_amount', 'final_bill_amount', 'advance_paid', 'balance_due'];
+    $sets = [];
+    $vals = [];
+    $changes = [];
+    $newValues = [];
+
+    foreach ($allowedCols as $col) {
+        if (!array_key_exists($col, $data)) continue;
+        $rawVal = $data[$col];
+        if (in_array($col, $numericCols, true)) {
+            $val = ($rawVal === '' || $rawVal === null) ? 0.0 : round((float)$rawVal, 2);
+            $oldVal = round((float)($order[$col] ?? 0), 2);
+            if ($val !== $oldVal) {
+                $sets[] = "{$col} = ?";
+                $vals[] = $val;
+                $changes[] = "{$col}: {$oldVal} -> {$val}";
+            }
+            $newValues[$col] = $val;
+        } else {
+            $val = trim((string)$rawVal);
+            if ($col === 'priority' && !in_array($val, ['normal', 'urgent'], true)) {
+                $val = 'normal';
+            }
+            $oldVal = trim((string)($order[$col] ?? ''));
+            if ($val !== $oldVal) {
+                $sets[] = "{$col} = ?";
+                $vals[] = $val;
+                $changes[] = "{$col} updated";
+            }
+            $newValues[$col] = $val;
+        }
+    }
+
+    // Recompute balance_due automatically if final_bill_amount or advance_paid changed and balance_due wasn't manually supplied
+    if ((array_key_exists('final_bill_amount', $newValues) || array_key_exists('advance_paid', $newValues))
+        && !array_key_exists('balance_due', $data)
+        && in_array('balance_due', $allowedCols, true)) {
+        $calcFinal = $newValues['final_bill_amount'] ?? (float)$order['final_bill_amount'];
+        $calcAdv = $newValues['advance_paid'] ?? (float)$order['advance_paid'];
+        $calcBal = round(max(0, $calcFinal - $calcAdv), 2);
+        if ($calcBal !== round((float)$order['balance_due'], 2)) {
+            $sets[] = "balance_due = ?";
+            $vals[] = $calcBal;
+            $changes[] = "balance_due: {$calcBal}";
+        }
+    }
+
+    $editNotes = trim((string)($data['edit_notes'] ?? ($data['notes'] ?? '')));
+    if (empty($sets) && $editNotes === '') {
+        return [true, "No changes detected on order {$order['order_code']}.", $order];
+    }
+
+    $now = dbUtcNow();
+    if (!empty($sets)) {
+        $sets[] = "updated_at = ?";
+        $vals[] = $now;
+        $vals[] = (int)$orderId;
+        $sql = "UPDATE orders SET " . implode(', ', $sets) . " WHERE id = ?";
+        $uStmt = $db->prepare($sql);
+        $uStmt->execute($vals);
+    }
+
+    $historyNote = implode(', ', $changes);
+    if ($editNotes !== '') {
+        $historyNote = $historyNote !== '' ? "{$historyNote} | Note: {$editNotes}" : $editNotes;
+    }
+    wfLogStageHistory($db, $orderId, $order['stage'], $order['stage'], 'order_edited', $actorUser, null, $historyNote ?: 'Order details updated');
+
+    $updated = getOrderById($db, $orderId);
+    if (!empty($data['notify_customer']) && $updated) {
+        $summary = wfBuildOrderStatusSummary($updated, 'en');
+        $prefix = "✏️ *Order Updated by printingtask*\n";
+        if ($editNotes !== '') {
+            $prefix .= "Note: {$editNotes}\n";
+        }
+        $msgText = $prefix . "\n" . $summary;
+        list($ok, $apiRes) = wfSendWhatsAppText($updated['phone_number'], $msgText, $env);
+        wfRecordOutboundMessage($db, $updated['phone_number'], "{$actorUser['name']} (Order Update)", $msgText, $ok, $apiRes, (int)($actorUser['id'] ?? 0) ?: null, $role, $orderId);
+    }
+
+    return [true, "Order {$updated['order_code']} updated successfully!", $updated];
 }

@@ -21,11 +21,21 @@ $env = loadAppEnv($envFile);
 $verifyToken = $env['WHATSAPP_VERIFY_TOKEN'] ?? ($env['VERIFY_TOKEN'] ?? 'whatsapp_groq_bot_secret_123');
 
 // 3. Smart Printingtask Requirement-Gathering AI / Fallback Logic
-function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile') {
+function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile', $latestOrder = null, $orderContextText = '') {
+    $ctxBlock = trim((string)$orderContextText);
+    if ($ctxBlock === '' && is_array($latestOrder) && !empty($latestOrder['order_code'])) {
+        $stLabel = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
+        $ctxBlock = "LIVE CUSTOMER ORDER STATUS:\n- Order Code: {$latestOrder['order_code']}\n- Title: {$latestOrder['title']}\n- Current Stage: {$stLabel}\n- Assigned To: " . ($latestOrder['current_assignee_name'] ?: 'Sales Team');
+    }
+
     // If Groq API key is configured, call Groq
     if (!empty($apiKey) && strpos($apiKey, 'gsk_your') === false) {
         $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-        $systemPrompt = "You are the friendly WhatsApp Requirement-Gathering Assistant for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL WORKFLOW RULE:\n- Your job is ONLY to collect complete printing requirements from the customer lead so our **Sales Executive** can review pricing and approve the order for our Designer.\n- NEVER approve or confirm final orders, billing, or delivery commitments yourself — always clarify that our Sales Executive will review and confirm the order before assigning a Designer.\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'kitna paisa lagega', 'shadi card chahiye'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nREQUIREMENTS TO COLLECT:\n- Product / Service (Flex & Banners, Poster, Visiting Cards, Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards, Document Printing)\n- Exact Size (e.g. 10x4 ft, A4, A3) & Material/Quality (Normal Flex, Star Flex, Vinyl, Matte/Glossy/Velvet)\n- Quantity & Deadline / Due Date\n- Text content, logo, or reference image/PDF (invite them to upload here)\n- End by letting them know our Sales Executive is reviewing their inquiry and will confirm the order shortly.";
+        $systemPrompt = "You are the friendly WhatsApp Customer Support & Order Status Assistant for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL WORKFLOW RULE:\n- For new inquiries: collect complete printing requirements so our **Sales Executive** can review pricing and approve the order for our Designer. NEVER approve or confirm final orders or billing discounts yourself.\n- For existing/completed orders: you HAVE REAL-TIME ACCESS to the live order status block below. When a customer asks about their order status, stage, progress, designer, bill, invoice, or delivery, ALWAYS quote the exact Order Code, Job Title, Current Stage, Assigned Team Member, and Bill/Tracking info from the live data below — NEVER say you don't have access to their order status!\n- If the customer asks to modify specs/qty or request changes on an active order, note the exact requested changes politely and assure them our team is reviewing and updating the order.\n- If their latest order is 'completed', thank them and offer to start a fresh/repeat order if needed.\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'mera order kahan tak pahuncha', 'order status kya hai'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nREQUIREMENTS TO COLLECT FOR NEW ORDERS:\n- Product / Service (Flex & Banners, Poster, Visiting Cards, Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards, Document Printing)\n- Exact Size (e.g. 10x4 ft, A4, A3) & Material/Quality (Normal Flex, Star Flex, Vinyl, Matte/Glossy/Velvet)\n- Quantity & Deadline / Due Date\n- Text content, logo, or reference image/PDF (invite them to upload here)";
+
+        if ($ctxBlock !== '') {
+            $systemPrompt .= "\n\n" . $ctxBlock;
+        }
 
         $payload = json_encode([
             "model" => $model,
@@ -33,8 +43,8 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile')
                 ["role" => "system", "content" => $systemPrompt],
                 ["role" => "user", "content" => $userPrompt]
             ],
-            "max_tokens" => 400,
-            "temperature" => 0.6
+            "max_tokens" => 450,
+            "temperature" => 0.5
         ]);
 
         curl_setopt($ch, CURLOPT_HTTPHEADER, [
@@ -59,7 +69,21 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile')
     // Smart Multilingual Fallback (Hindi / Hinglish / English)
     $p = mb_strtolower(trim($userPrompt), 'UTF-8');
     $isDevanagari = preg_match('/[\x{0900}-\x{097F}]/u', $userPrompt);
-    $isHinglish = preg_match('/\b(muje|mujhe|bana|banwana|banao|karwana|chahiye|kitna|kya|kaise|hai|hain|paisa|rupay|bhai|sir|ji|shadi|karna|dena|bhejo|dikhao|mera|meri)\b/i', $p);
+    $isHinglish = preg_match('/\b(muje|mujhe|bana|banwana|banao|karwana|chahiye|kitna|kya|kaise|hai|hain|paisa|rupay|bhai|sir|ji|shadi|karna|dena|bhejo|dikhao|mera|meri|kahan|kab|hua|gaya)\b/i', $p);
+    $lang = $isDevanagari ? 'hi' : ($isHinglish ? 'hinglish' : 'en');
+
+    if (preg_match('/(status|track|order|update|progress|ready|kab|kahan|kitna time|complete|dispatch|deliver|bill|invoice|kya hua|ban gaya|print hua|pahuncha|स्टेटस|ऑर्डर|कहाँ|कब|रेडी|बिल|डिलीवरी)/iu', $p)) {
+        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
+            return wfBuildOrderStatusSummary($latestOrder, $lang);
+        }
+        if ($isDevanagari) {
+            return "📦 अभी तक आपका कोई कन्फर्म ऑर्डर हमारे सिस्टम में नहीं बना है (आपकी चैट अभी *Lead Inquiry* स्टेज में है)।\n\nकृपया अपना प्रिंटिंग काम, साइज और क्वांटिटी बताएं ताकि हमारी सेल्स टीम आपका ऑर्डर बना सके!";
+        }
+        if ($isHinglish) {
+            return "📦 Abhi aapka koi confirmed order system me create nahi hua hai (aap abhi *Lead Inquiry* stage me hain).\n\nKripya apna printing ka kaam, size aur quantity batayein taaki hamari Sales team aapka order create kar sake!";
+        }
+        return "📦 You don't have a confirmed printing order created in our system yet (your inquiry is currently in *Lead Inquiry* stage).\n\nPlease share your printing item, size, quantity, and deadline so our Sales Executive can create and confirm your order!";
+    }
 
     if (preg_match('/(flex|banner|vinyl|board|hoarding|poster|फ्लेक्स|बैनर)/iu', $p)) {
         if ($isDevanagari) {
@@ -90,10 +114,17 @@ function getAiResponse($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile')
     }
 
     if (preg_match('/(hi|hello|hey|namaste|good morning|good evening|नमस्ते|हेलो)/iu', $p)) {
-        if ($isDevanagari || $isHinglish) {
-            return "👋 *नमस्ते! printingtask में आपका स्वागत है*\n\nबताइए आज हम आपकी क्या मदद कर सकते हैं?\n• 🖨️ फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, पम्फलेट\n• 📄 डॉक्यूमेंट प्रिंटिंग और बाइंडिंग\n• 📦 ऑर्डर स्टेटस और डिलीवरी\n\nअपनी जरूरत या फाइल यहीं भेजें!";
+        $activeNote = '';
+        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
+            $stLbl = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
+            $activeNote = ($isDevanagari || $isHinglish)
+                ? "\n\n📦 *आपका ऑर्डर {$latestOrder['order_code']}* ({$latestOrder['title']}) अभी *{$stLbl}* स्टेज पर है।"
+                : "\n\n📦 *Your Order {$latestOrder['order_code']}* ({$latestOrder['title']}) is currently at: *{$stLbl}*.";
         }
-        return "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Flex Banners, Visiting Cards & Document Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!";
+        if ($isDevanagari || $isHinglish) {
+            return "👋 *नमस्ते! printingtask में आपका स्वागत है*\n\nबताइए आज हम आपकी क्या मदद कर सकते हैं?\n• 🖨️ फ्लेक्स बैनर, विजिटिंग कार्ड, शादी कार्ड, पम्फलेट\n• 📄 डॉक्यूमेंट प्रिंटिंग और बाइंडिंग\n• 📦 ऑर्डर स्टेटस और डिलीवरी\n\nअपनी जरूरत या फाइल यहीं भेजें!" . $activeNote;
+        }
+        return "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Flex Banners, Visiting Cards & Document Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!" . $activeNote;
     }
 
     if ($isDevanagari || $isHinglish) {
@@ -600,22 +631,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
                     }
 
-                    // 2. Check if Bot is enabled for this customer (force OFF during departmental stages)
+                    // 2. Check if Bot is enabled for this customer (strictly respect contact_settings.bot_enabled toggle)
                     $botActive = true;
-                    if ($latestOrder && in_array($latestOrder['stage'], ['designing', 'design_approval_sent', 'production', 'accounts', 'dispatch'], true)) {
-                        $botActive = false;
-                    } elseif ($db) {
+                    if ($db) {
                         $cStmt = $db->prepare("SELECT bot_enabled FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? LIMIT 1");
                         $cStmt->execute([dbNormalizePhone($senderId), $senderId]);
                         $cRow = $cStmt->fetch();
-                        if ($cRow && isset($cRow['bot_enabled'])) {
-                            $botActive = (bool)$cRow['bot_enabled'];
+                        if ($cRow !== false && isset($cRow['bot_enabled']) && (int)$cRow['bot_enabled'] === 0) {
+                            $botActive = false;
                         }
                     }
 
-                    // 3. Generate AI Requirement-Gathering Reply and Send Back to WhatsApp!
+                    // 3. Generate AI Requirement-Gathering / Live Order Status Reply and Send Back to WhatsApp!
                     if ($botActive) {
-                        $replyText = getAiResponse($aiInputText, $groqKey, $groqModel);
+                        $orderCtx = $db ? wfBuildAiOrderContext($db, $senderId, $latestOrder) : '';
+                        $replyText = getAiResponse($aiInputText, $groqKey, $groqModel, $latestOrder, $orderCtx);
 
                         // Send back via Meta WhatsApp Cloud API
                         list($sentSuccess, $sendResult) = sendMetaWhatsAppMessage($senderId, $replyText, $metaToken, $phoneId);

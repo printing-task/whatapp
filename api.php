@@ -36,21 +36,31 @@ function getJsonInput() {
 
 $env = loadAppEnv($envPath);
 
-// 3. AI Reply Generation (Groq Cloud API + Fallback)
-function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile') {
+// 3. AI Reply Generation (Groq Cloud API + Live Order Context + Multilingual Fallback)
+function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile', $latestOrder = null, $orderContextText = '') {
     $t0 = microtime(true);
+    $ctxBlock = trim((string)$orderContextText);
+    if ($ctxBlock === '' && is_array($latestOrder) && !empty($latestOrder['order_code'])) {
+        $stLabel = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
+        $ctxBlock = "LIVE CUSTOMER ORDER STATUS:\n- Order Code: {$latestOrder['order_code']}\n- Title: {$latestOrder['title']}\n- Current Stage: {$stLabel}\n- Assigned To: " . ($latestOrder['current_assignee_name'] ?: 'Sales Team');
+    }
+
     if (!empty($apiKey)) {
         $ch = curl_init("https://api.groq.com/openai/v1/chat/completions");
-        $systemPrompt = "You are the friendly, helpful WhatsApp Customer Support & Sales Representative for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'kitna paisa lagega', 'shadi card chahiye'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nPRINTING SERVICES & GUIDANCE:\n- Flex & Banners (Normal Flex, Star Flex, Backlit, Vinyl, Glow Sign): Ask for *size in feet* (e.g., 10x4 ft), quantity, and whether design is ready.\n- Visiting Cards (Matte, Glossy, Velvet, Gold Foil), Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards.\n- Document Printing: B/W ₹2/page, Color ₹10/page, Spiral Binding ₹35+.\n- Keep replies concise, warm, and formatted with WhatsApp *bold* and bullet points. Invite them to share their design file or text details right here.";
-        
+        $systemPrompt = "You are the friendly, helpful WhatsApp Customer Support, Sales & Order Status Representative for *printingtask* (a commercial printing press & custom design studio in India).\n\nCRITICAL ORDER STATUS & WORKFLOW RULE:\n- If LIVE CUSTOMER ORDER DATABASE STATUS is provided below, you HAVE REAL-TIME ACCESS to that customer's order! Whenever they ask about order status, stage, progress, designer, bill, invoice, tracking, or delivery, ALWAYS reply with their exact Order Code, Title, Current Stage, Assigned Team Member, and Billing/Tracking details from the data below — NEVER claim you cannot check order status.\n- If their order is 'completed', thank them warmly and offer assistance with any repeat or new printing order.\n- If they ask for changes to an active order, note their exact requested changes clearly and reassure them our team will update the order.\n\nCRITICAL LANGUAGE RULE:\n- ALWAYS detect the customer's language and reply in the EXACT SAME language & script:\n  1. If the customer writes in Hindi (Devanagari, e.g. 'मुझे फ्लेक्स बनवाना है'), reply in natural, polite Hindi (Devanagari).\n  2. If the customer writes in Hinglish / Roman Hindi (e.g. 'muje flex bana hai', 'visiting card ka rate kya hai', 'mera order kahan tak pahuncha'), reply in natural, friendly Hinglish (Roman Hindi).\n  3. If the customer writes in English, reply in English.\n- Never reply in English when the customer is speaking Hindi or Hinglish.\n\nPRINTING SERVICES & GUIDANCE:\n- Flex & Banners (Normal Flex, Star Flex, Backlit, Vinyl, Glow Sign): Ask for *size in feet* (e.g., 10x4 ft), quantity, and whether design is ready.\n- Visiting Cards (Matte, Glossy, Velvet, Gold Foil), Wedding/Shadi Cards, Pamphlets/Flyers, Bill Books, Letterheads, Rubber Stamps, ID Cards.\n- Document Printing: B/W ₹2/page, Color ₹10/page, Spiral Binding ₹35+.\n- Keep replies concise, warm, and formatted with WhatsApp *bold* and bullet points. Invite them to share their design file or text details right here.";
+
+        if ($ctxBlock !== '') {
+            $systemPrompt .= "\n\n" . $ctxBlock;
+        }
+
         $payload = json_encode([
             "model" => $model ?: 'llama-3.3-70b-versatile',
             "messages" => [
                 ["role" => "system", "content" => $systemPrompt],
                 ["role" => "user", "content" => $userPrompt]
             ],
-            "max_tokens" => 400,
-            "temperature" => 0.6
+            "max_tokens" => 450,
+            "temperature" => 0.5
         ]);
 
         curl_setopt($ch, CURLOPT_HTTPHEADER, [
@@ -75,18 +85,38 @@ function generateAiReply($userPrompt, $apiKey, $model = 'llama-3.3-70b-versatile
         }
     }
 
-    // Smart Keyword Fallback
-    $p = strtolower(trim($userPrompt));
+    // Smart Multilingual Keyword Fallback
+    $p = mb_strtolower(trim($userPrompt), 'UTF-8');
+    $isDevanagari = preg_match('/[\x{0900}-\x{097F}]/u', $userPrompt);
+    $isHinglish = preg_match('/\b(muje|mujhe|bana|banwana|banao|karwana|chahiye|kitna|kya|kaise|hai|hain|paisa|rupay|bhai|sir|ji|shadi|karna|dena|bhejo|dikhao|mera|meri|kahan|kab|hua|gaya)\b/i', $p);
+    $lang = $isDevanagari ? 'hi' : ($isHinglish ? 'hinglish' : 'en');
     $reply = "";
 
-    if (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me)/i', $p)) {
-        $reply = "👤 *Connecting to printingtask Support Team*\n\nI've flagged this conversation for our team. A human specialist is reviewing your message and will respond here shortly.\n\nFeel free to share any files or order details in the meantime!";
+    if (preg_match('/(status|track|order|update|progress|ready|kab|kahan|kitna time|complete|dispatch|deliver|bill|invoice|kya hua|ban gaya|print hua|pahuncha|स्टेटस|ऑर्डर|कहाँ|कब|रेडी|बिल|डिलीवरी)/iu', $p)) {
+        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
+            $reply = wfBuildOrderStatusSummary($latestOrder, $lang);
+        } elseif ($isDevanagari) {
+            $reply = "📦 अभी तक आपका कोई कन्फर्म ऑर्डर हमारे सिस्टम में नहीं बना है (आपकी चैट अभी *Lead Inquiry* स्टेज में है)।\n\nकृपया अपना प्रिंटिंग काम, साइज और क्वांटिटी बताएं ताकि हमारी सेल्स टीम आपका ऑर्डर बना सके!";
+        } elseif ($isHinglish) {
+            $reply = "📦 Abhi aapka koi confirmed order system me create nahi hua hai (aap abhi *Lead Inquiry* stage me hain).\n\nKripya apna printing ka kaam, size aur quantity batayein taaki hamari Sales team aapka order create kar sake!";
+        } else {
+            $reply = "📦 You don't have a confirmed printing order created in our system yet (your inquiry is currently in *Lead Inquiry* stage).\n\nPlease share your printing item, size, quantity, and deadline so our Sales Executive can create your order!";
+        }
+    } elseif (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me|baat karni|baat karo|बात)/iu', $p)) {
+        $reply = ($isDevanagari || $isHinglish)
+            ? "👤 *printingtask सपोर्ट टीम से जुड़ रहे हैं*\n\nहमने आपका मैसेज हमारी टीम को भेज दिया है। हमारे एजेंट जल्द ही आपसे यहीं बात करेंगे!"
+            : "👤 *Connecting to printingtask Support Team*\n\nI've flagged this conversation for our team. A human specialist is reviewing your message and will respond here shortly.\n\nFeel free to share any files or order details in the meantime!";
     } elseif (preg_match('/(book|appointment|schedule|reserve|slot|meeting)/i', $p)) {
         $reply = "📅 *printingtask Booking Request*\n\nThank you for contacting printingtask! I've logged your request.\n\n• Please reply with your preferred date and time\n• Specify if you need printing, consultation, or custom tasks\n\nOur team will confirm your slot right away!";
-    } elseif (preg_match('/(price|cost|rate|quote|how much|charges|estimate)/i', $p)) {
+    } elseif (preg_match('/(price|cost|rate|quote|how much|charges|estimate|kitna|paisa|रेट्स|रेट|कितना)/iu', $p)) {
         $reply = "💰 *printingtask Pricing Guide*\n\nHere is our standard rate breakdown:\n• *B/W Printing:* ₹2 / page\n• *Color Printing:* ₹10 / page\n• *Spiral Binding:* Starting at ₹35\n• *Posters & Banners:* Custom sizing available\n\n👉 Send us your file or specs for an exact quote!";
-    } elseif (preg_match('/(hi|hello|hey|namaste|good morning|good evening)/i', $p)) {
-        $reply = "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Document & Color Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!";
+    } elseif (preg_match('/(hi|hello|hey|namaste|good morning|good evening|नमस्ते|हेलो)/iu', $p)) {
+        $activeNote = '';
+        if (is_array($latestOrder) && !empty($latestOrder['order_code'])) {
+            $stLbl = $latestOrder['stage_meta']['label'] ?? ($latestOrder['stage'] ?? '');
+            $activeNote = "\n\n📦 *Your Order {$latestOrder['order_code']}* ({$latestOrder['title']}) is currently at: *{$stLbl}*.";
+        }
+        $reply = "👋 *Hello! Welcome to printingtask Support*\n\nHow can we assist you today?\n• 🖨️ Document & Color Printing\n• 📦 Order Status & Delivery\n• 📅 Book an Appointment / Consultation\n\nSend us a message or upload your file anytime!" . $activeNote;
     } else {
         $reply = "Thank you for contacting *printingtask*! 📄\n\nWe have received your message. A customer support representative will assist you with your printing order or inquiry right away. If you have a document or photo to print, feel free to send it here!";
     }
@@ -693,15 +723,13 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
             $inboundId = $db->lastInsertId();
         }
 
-        // Check if bot enabled for this contact
+        // Check if bot enabled for this contact (respect explicit bot_enabled toggle)
         $botActive = true;
-        if ($activeOrder && in_array($activeOrder['stage'], ['designing', 'design_approval_sent', 'production', 'accounts', 'dispatch'], true)) {
-            $botActive = false;
-        } elseif ($db) {
+        if ($db) {
             $bStmt = $db->prepare("SELECT bot_enabled FROM contact_settings WHERE REPLACE(phone_number, '+', '') = ? OR phone_number = ? LIMIT 1");
             $bStmt->execute([dbNormalizePhone($recipient), $recipient]);
             $bRow = $bStmt->fetch();
-            if ($bRow && (int)$bRow['bot_enabled'] === 0) {
+            if ($bRow !== false && isset($bRow['bot_enabled']) && (int)$bRow['bot_enabled'] === 0) {
                 $botActive = false;
             }
         }
@@ -712,7 +740,8 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
         $outboundId = null;
 
         if ($botActive) {
-            list($aiReply, $engineUsed, $latencyMs) = generateAiReply($msgText, $groqKey, $groqModel);
+            $orderCtx = $db ? wfBuildAiOrderContext($db, $recipient, $activeOrder) : '';
+            list($aiReply, $engineUsed, $latencyMs) = generateAiReply($msgText, $groqKey, $groqModel, $activeOrder, $orderCtx);
             if ($db) {
                 $outStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, ai_model, latency_ms, sent_by_role, order_id) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'simulator', 'sent', ?, ?, 'ai', ?)");
                 $outStmt->execute([$recipient, $aiReply, $engineUsed, $latencyMs, $activeOrderId]);
@@ -740,7 +769,8 @@ if ((strpos($uri, '/api/dashboard/send') !== false || strpos($uri, '/api/dashboa
     $sentByUserId = null;
     $sentByRole = 'ai';
     if ($role === 'ai') {
-        list($replyBody, $engineUsed, $latencyMs) = generateAiReply($msgText, $groqKey, $groqModel);
+        $orderCtx = $db ? wfBuildAiOrderContext($db, $recipient, $activeOrder) : '';
+        list($replyBody, $engineUsed, $latencyMs) = generateAiReply($msgText, $groqKey, $groqModel, $activeOrder, $orderCtx);
         $senderName = "Support Agent (AI)";
     } else {
         $replyBody = wfResolveMessagePlaceholders($db, $recipient, $replyBody, $customerNameHint, $activeOrder, $currentUser);
@@ -963,12 +993,14 @@ if (strpos($uri, '/api/dashboard/trigger-ai-reply') !== false) {
     // Find last customer message
     $promptToUse = $customPrompt;
     if (empty($promptToUse) && $db) {
-        $st = $db->prepare("SELECT message FROM messages WHERE phone_number = ? AND direction = 'inbound' ORDER BY id DESC LIMIT 1");
-        $st->execute([$phone]);
-        $promptToUse = $st->fetchColumn() ?: "Hello, need help with printing";
+        $st = $db->prepare("SELECT message FROM messages WHERE (REPLACE(phone_number, '+', '') = ? OR phone_number = ?) AND direction = 'inbound' ORDER BY id DESC LIMIT 1");
+        $st->execute([dbNormalizePhone($phone), $phone]);
+        $promptToUse = $st->fetchColumn() ?: "Hello, what is my order status?";
     }
 
-    list($aiReply, $engineUsed, $latencyMs) = generateAiReply($promptToUse, $groqKey, $groqModel);
+    $activeOrder = $db ? getLatestOrderForPhone($db, $phone) : null;
+    $orderCtx = $db ? wfBuildAiOrderContext($db, $phone, $activeOrder) : '';
+    list($aiReply, $engineUsed, $latencyMs) = generateAiReply($promptToUse, $groqKey, $groqModel, $activeOrder, $orderCtx);
 
     $metaSuccess = false;
     $apiResponse = '';
@@ -977,8 +1009,8 @@ if (strpos($uri, '/api/dashboard/trigger-ai-reply') !== false) {
     }
 
     if ($db) {
-        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, ai_model, latency_ms, raw_payload) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'meta_whatsapp', ?, ?, ?, ?)");
-        $stmt->execute([$phone, $aiReply, $metaSuccess ? 'sent' : 'failed', $engineUsed, $latencyMs, $apiResponse]);
+        $stmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, ai_model, latency_ms, raw_payload, sent_by_role, order_id) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'meta_whatsapp', ?, ?, ?, ?, 'ai', ?)");
+        $stmt->execute([$phone, $aiReply, $metaSuccess ? 'sent' : 'failed', $engineUsed, $latencyMs, $apiResponse, $activeOrder ? (int)$activeOrder['id'] : null]);
     }
 
     echo json_encode(["success" => true, "reply" => $aiReply, "engine" => $engineUsed, "latency_ms" => $latencyMs]);
@@ -989,12 +1021,15 @@ if (strpos($uri, '/api/dashboard/trigger-ai-reply') !== false) {
 if (strpos($uri, '/api/dashboard/test-ai') !== false) {
     $body = getJsonInput();
     $prompt = trim($body['prompt'] ?? 'Hi, what are your printing rates?');
+    $testPhone = trim($body['phone'] ?? '');
 
     $groqKey = $env['GROQ_API_KEY'] ?? '';
     $groqModel = $env['GROQ_MODEL'] ?? 'llama-3.3-70b-versatile';
+    $activeOrder = ($db && $testPhone !== '') ? getLatestOrderForPhone($db, $testPhone) : null;
+    $orderCtx = ($db && $testPhone !== '') ? wfBuildAiOrderContext($db, $testPhone, $activeOrder) : '';
 
-    list($reply, $engine, $latency) = generateAiReply($prompt, $groqKey, $groqModel);
-    echo json_encode(["reply" => $reply, "engine" => $engine, "latency_ms" => $latency]);
+    list($reply, $engine, $latency) = generateAiReply($prompt, $groqKey, $groqModel, $activeOrder, $orderCtx);
+    echo json_encode(["reply" => $reply, "engine" => $engine, "latency_ms" => $latency, "order_code" => $activeOrder['order_code'] ?? null]);
     exit;
 }
 
@@ -1007,16 +1042,19 @@ if (strpos($uri, '/api/dashboard/simulate-inbound') !== false) {
     $autoReply = isset($body['auto_reply']) ? (bool)$body['auto_reply'] : true;
 
     if ($db) {
-        $inStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status) VALUES (?, ?, ?, 'inbound', 'simulator', 'received')");
-        $inStmt->execute([$phone, $name, $msg]);
+        $activeOrder = getLatestOrderForPhone($db, $phone);
+        $activeOrderId = $activeOrder ? (int)$activeOrder['id'] : null;
+        $inStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, order_id) VALUES (?, ?, ?, 'inbound', 'simulator', 'received', ?)");
+        $inStmt->execute([$phone, $name, $msg, $activeOrderId]);
 
         if ($autoReply) {
             $groqKey = $env['GROQ_API_KEY'] ?? '';
             $groqModel = $env['GROQ_MODEL'] ?? 'llama-3.3-70b-versatile';
-            list($aiReply, $engine, $lat) = generateAiReply($msg, $groqKey, $groqModel);
+            $orderCtx = wfBuildAiOrderContext($db, $phone, $activeOrder);
+            list($aiReply, $engine, $lat) = generateAiReply($msg, $groqKey, $groqModel, $activeOrder, $orderCtx);
 
-            $outStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, ai_model, latency_ms) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'simulator', 'sent', ?, ?)");
-            $outStmt->execute([$phone, $aiReply, $engine, $lat]);
+            $outStmt = $db->prepare("INSERT INTO messages (phone_number, sender_name, message, direction, channel, status, ai_model, latency_ms, sent_by_role, order_id) VALUES (?, 'Support Agent (AI)', ?, 'outbound', 'simulator', 'sent', ?, ?, 'ai', ?)");
+            $outStmt->execute([$phone, $aiReply, $engine, $lat, $activeOrderId]);
         }
     }
 
@@ -1431,17 +1469,24 @@ if (strpos($uri, '/api/dashboard/settings') !== false) {
 
 // Route 17: Bot Toggle
 if (strpos($uri, '/api/dashboard/contact/bot-toggle') !== false) {
-    $phone = $_POST['phone'] ?? ($_GET['phone'] ?? '');
-    if ($phone && !canUserAccessPhone($db, $currentUser, $phone)) {
-        http_response_code(403);
-        echo json_encode(["error" => "Access denied to toggle bot for this customer."]);
+    $body = getJsonInput();
+    $phone = trim($body['phone'] ?? ($_POST['phone'] ?? ($_GET['phone'] ?? '')));
+    if ($phone === '') {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "Phone number is required."]);
         exit;
     }
-    $enabled = isset($_POST['enabled']) ? (int)$_POST['enabled'] : (isset($_GET['enabled']) ? (int)$_GET['enabled'] : 1);
-    if ($db && $phone) {
+    if (!canUserAccessPhone($db, $currentUser, $phone)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Access denied to toggle bot for this customer."]);
+        exit;
+    }
+    $rawEnabled = array_key_exists('enabled', $body) ? $body['enabled'] : ($_POST['enabled'] ?? ($_GET['enabled'] ?? 1));
+    $enabled = filter_var($rawEnabled, FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+    if ($db) {
         dbUpsertContactSettings($db, $phone, ['bot_enabled' => $enabled]);
     }
-    echo json_encode(["status" => "success", "phone" => $phone, "bot_enabled" => (bool)$enabled]);
+    echo json_encode(["success" => true, "status" => "success", "phone" => $phone, "bot_enabled" => (bool)$enabled]);
     exit;
 }
 
@@ -2421,18 +2466,26 @@ if ($routePath === '/api/dashboard/orders/reject' && $method === 'POST') {
 if ($routePath === '/api/dashboard/orders/assign' && $method === 'POST') {
     if (!in_array($currentUser['role'] ?? '', ['superadmin', 'sales'], true)) {
         http_response_code(403);
-        echo json_encode(["success" => false, "error" => "Only Sales Executive or Superadmin can assign staff."]);
+        echo json_encode(["success" => false, "error" => "Only Sales Executive or Superadmin can assign or reassign staff."]);
         exit;
     }
     $body = getJsonInput();
     $orderId = (int)($body['order_id'] ?? 0);
     $assignRole = trim($body['role'] ?? 'designer');
     $targetUserId = (int)($body['user_id'] ?? 0);
+    $notes = trim($body['notes'] ?? '');
     $order = getOrderById($db, $orderId);
 
-    if (!$order || !$targetUserId) {
+    $colMap = [
+        'sales' => 'assigned_sales_id',
+        'designer' => 'assigned_designer_id',
+        'production' => 'assigned_production_id',
+        'accounts' => 'assigned_accounts_id',
+        'dispatch' => 'assigned_dispatch_id'
+    ];
+    if (!$order || !$targetUserId || !isset($colMap[$assignRole])) {
         http_response_code(400);
-        echo json_encode(["success" => false, "error" => "Order ID and User ID are required."]);
+        echo json_encode(["success" => false, "error" => "Valid Order ID, Department Role, and User ID are required."]);
         exit;
     }
     $tStmt = $db->prepare("SELECT * FROM users WHERE id = ? AND is_active = 1 LIMIT 1");
@@ -2444,44 +2497,112 @@ if ($routePath === '/api/dashboard/orders/assign' && $method === 'POST') {
         exit;
     }
 
-    $colMap = [
-        'sales' => 'assigned_sales_id',
-        'designer' => 'assigned_designer_id',
-        'production' => 'assigned_production_id',
-        'accounts' => 'assigned_accounts_id',
-        'dispatch' => 'assigned_dispatch_id'
-    ];
     $stageMap = [
+        'sales' => 'pending_approval',
         'designer' => 'designing',
         'production' => 'production',
         'accounts' => 'accounts',
         'dispatch' => 'dispatch'
     ];
 
-    $col = $colMap[$assignRole] ?? 'assigned_designer_id';
-    $newStage = $order['stage'];
-    if (!empty($body['move_stage']) || ($assignRole === 'designer' && in_array($order['stage'], ['pending_approval', 'waiting_designer', 'rejected'], true))) {
-        $newStage = $stageMap[$assignRole] ?? $order['stage'];
+    $col = $colMap[$assignRole];
+    $oldStage = $order['stage'];
+    $oldDesignerId = $order['assigned_designer_id'] ?? null;
+    $newStage = $oldStage;
+    if (!empty($body['move_stage']) || ($assignRole === 'designer' && in_array($oldStage, ['pending_approval', 'waiting_designer', 'rejected', 'completed'], true))) {
+        $newStage = $stageMap[$assignRole] ?? $oldStage;
     }
+
     $now = dbUtcNow();
-    $db->prepare("UPDATE orders SET {$col} = ?, stage = ?, updated_at = ? WHERE id = ?")->execute([$targetUserId, $newStage, $now, $orderId]);
-    wfLogStageHistory($db, $orderId, $order['stage'], $newStage, 'manual_assigned', $currentUser, $targetUserId, "Assigned {$assignRole} -> {$targetUser['name']}");
-    $stMeta = getOrderStageMeta($newStage);
-    wfSyncContactStageTag($db, $order['phone_number'], $stMeta['short_label'], $targetUser['name'], true);
-
-    if (!empty($body['notify_customer']) && $newStage === 'designing') {
-        $fallback = "✅ Hi {{name}}, great news! Your printing order *{{order_code}}* ({{title}}) has been assigned to our designer *{{designer_name}}*!";
-        $msgText = wfRenderTemplate($db, 'designing', [
-            'name' => $order['customer_name'],
-            'order_code' => $order['order_code'],
-            'title' => $order['title'],
-            'designer_name' => $targetUser['name']
-        ], $fallback);
-        list($sentOk, $apiRes) = wfSendWhatsAppText($order['phone_number'], $msgText, $env);
-        wfRecordOutboundMessage($db, $order['phone_number'], "{$currentUser['name']} (Assigned)", $msgText, $sentOk, $apiRes, (int)$currentUser['id'], $currentUser['role'], $orderId);
+    if ($oldStage === 'completed' && $newStage !== 'completed') {
+        $db->prepare("UPDATE orders SET {$col} = ?, stage = ?, completed_at = NULL, updated_at = ? WHERE id = ?")->execute([$targetUserId, $newStage, $now, $orderId]);
+    } else {
+        $db->prepare("UPDATE orders SET {$col} = ?, stage = ?, updated_at = ? WHERE id = ?")->execute([$targetUserId, $newStage, $now, $orderId]);
     }
 
-    echo json_encode(["success" => true, "message" => "Assigned to {$targetUser['name']}.", "order" => getOrderById($db, $orderId)]);
+    $histNote = "Assigned {$assignRole} -> {$targetUser['name']}" . ($notes !== '' ? " | {$notes}" : '');
+    wfLogStageHistory($db, $orderId, $oldStage, $newStage, 'manual_reassigned', $currentUser, $targetUserId, $histNote);
+    $stMeta = getOrderStageMeta($newStage);
+    wfSyncContactStageTag($db, $order['phone_number'], $stMeta['short_label'], $targetUser['name'], $newStage === 'completed' ? false : true);
+
+    if (!empty($body['notify_customer'])) {
+        $msgText = '';
+        if ($newStage === 'designing') {
+            $fallback = "✅ Hi {{name}}, your printing order *{{order_code}}* ({{title}}) has been assigned to our designer *{{designer_name}}*!";
+            $msgText = wfRenderTemplate($db, 'designing', [
+                'name' => $order['customer_name'],
+                'order_code' => $order['order_code'],
+                'title' => $order['title'],
+                'designer_name' => $targetUser['name']
+            ], $fallback);
+        } elseif ($newStage === 'production') {
+            $fallback = "🖨️ Hi {{name}}, your order *{{order_code}}* ({{title}}) has been assigned to our Printing & Production specialist *{$targetUser['name']}*.";
+            $msgText = wfRenderTemplate($db, 'production', [
+                'name' => $order['customer_name'],
+                'order_code' => $order['order_code'],
+                'title' => $order['title']
+            ], $fallback);
+        } elseif ($newStage === 'accounts') {
+            $msgText = "🧾 Hi {$order['customer_name']}, your order *{$order['order_code']}* ({$order['title']}) is with our Accounts specialist *{$targetUser['name']}* for billing.";
+        } elseif ($newStage === 'dispatch') {
+            $msgText = "🚚 Hi {$order['customer_name']}, your order *{$order['order_code']}* ({$order['title']}) has been assigned to *{$targetUser['name']}* (Dispatch Team) for delivery/handover.";
+        } else {
+            $msgText = "👤 Hi {$order['customer_name']}, your printing order *{$order['order_code']}* ({$order['title']}) is being handled by *{$targetUser['name']}* (" . ucfirst($assignRole) . ").";
+        }
+        if ($notes !== '') {
+            $msgText .= "\n\n📝 Note: {$notes}";
+        }
+        list($sentOk, $apiRes) = wfSendWhatsAppText($order['phone_number'], $msgText, $env);
+        wfRecordOutboundMessage($db, $order['phone_number'], "{$currentUser['name']} (Reassigned)", $msgText, $sentOk, $apiRes, (int)$currentUser['id'], $currentUser['role'], $orderId);
+    }
+
+    $autoAssigned = [];
+    if (in_array($oldStage, ['designing', 'design_approval_sent'], true) && (!in_array($newStage, ['designing', 'design_approval_sent'], true) || (int)$oldDesignerId !== $targetUserId)) {
+        $autoAssigned = wfTryAutoAssignWaitingDesignOrders($db, $env);
+    }
+
+    echo json_encode([
+        "success" => true,
+        "message" => "Assigned to {$targetUser['name']} ({$stMeta['short_label']}).",
+        "order" => getOrderById($db, $orderId),
+        "auto_assigned_next" => $autoAssigned
+    ]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/update' && $method === 'POST') {
+    $body = getJsonInput();
+    list($ok, $msg, $order) = wfUpdateOrder($db, (int)($body['order_id'] ?? 0), $body, $currentUser, $env);
+    if (!$ok) http_response_code(400);
+    echo json_encode(["success" => $ok, "message" => $msg, "error" => $ok ? '' : $msg, "order" => $order]);
+    exit;
+}
+
+if ($routePath === '/api/dashboard/orders/send-status' && $method === 'POST') {
+    $body = getJsonInput();
+    $orderId = (int)($body['order_id'] ?? 0);
+    $phone = trim($body['phone'] ?? '');
+    $lang = trim($body['lang'] ?? 'en');
+    $order = $orderId ? getOrderById($db, $orderId) : ($phone !== '' ? getLatestOrderForPhone($db, $phone) : null);
+    if (!$order) {
+        http_response_code(404);
+        echo json_encode(["success" => false, "error" => "No active or past order found for this customer."]);
+        exit;
+    }
+    if (!canUserAccessOrder($currentUser, $order)) {
+        http_response_code(403);
+        echo json_encode(["success" => false, "error" => "Access denied to send status for this order."]);
+        exit;
+    }
+    $statusText = wfBuildOrderStatusSummary($order, $lang);
+    $sendViaMeta = !isset($body['send_via_meta']) || (bool)$body['send_via_meta'];
+    $sentOk = true;
+    $apiRes = 'Sent locally';
+    if ($sendViaMeta) {
+        list($sentOk, $apiRes) = wfSendWhatsAppText($order['phone_number'], $statusText, $env);
+    }
+    wfRecordOutboundMessage($db, $order['phone_number'], "{$currentUser['name']} (Order Status)", $statusText, $sentOk, $apiRes, (int)($currentUser['id'] ?? 0) ?: null, $currentUser['role'] ?? 'system', (int)$order['id']);
+    echo json_encode(["success" => true, "message" => $statusText, "meta_sent" => $sentOk, "api_response" => $apiRes, "order" => $order]);
     exit;
 }
 

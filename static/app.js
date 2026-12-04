@@ -9,6 +9,8 @@ let currentUser = null;
 let authToken = localStorage.getItem('pt_auth_token') || '';
 let currentStageFilter = 'all';
 let currentOrdersStageFilter = 'all';
+let currentOrdersSearchQuery = '';
+let currentChatBotEnabled = true;
 let allOrders = [];
 let ordersDesignersPool = [];
 let teamUsers = [];
@@ -882,10 +884,13 @@ function deleteChatFromMenu() {
                             activeChatOrder = null;
                             renderChatOrderWorkflowBar(null);
                             updateActiveFreeWindowUI(null);
+                            updateBotStatusPill(true);
                             const msgBox = document.getElementById('messages-container');
                             if (msgBox) msgBox.innerHTML = `<div class="h-full flex items-center justify-center text-slate-400 text-xs p-6 text-center">Select a visible chat from your inbox.</div>`;
                         } else {
                             updateActiveFreeWindowUI(activeConv);
+                            const convBotActive = activeConv.bot_enabled !== 0 && activeConv.bot_enabled !== false;
+                            updateBotStatusPill(convBotActive);
                         }
                     }
 
@@ -1021,9 +1026,11 @@ function deleteChatFromMenu() {
             const safeChannel = (channel && channel !== 'undefined' && channel !== 'null') ? channel : 'WHATSAPP';
             badge.innerText = safeChannel.toUpperCase().replace('_', ' ');
 
-            // Update 24-Hour Free Window & Active Order Template Preview immediately
+            // Update 24-Hour Free Window, AI Bot Pill & Active Order Template Preview immediately
             const activeConv = (allConversations || []).find(c => c.phone_number === phone);
             activeChatOrder = (activeConv && activeConv.active_order) ? activeConv.active_order : null;
+            const convBotActive = activeConv ? (activeConv.bot_enabled !== 0 && activeConv.bot_enabled !== false) : true;
+            updateBotStatusPill(convBotActive);
             updateActiveFreeWindowUI(activeConv);
             renderChatOrderWorkflowBar(activeChatOrder);
             renderTemplatePicker();
@@ -1130,7 +1137,7 @@ function deleteChatFromMenu() {
                 }
                 if (res.ok && reqPhone === currentPhone) {
                     const data = await res.json();
-                    const isBotActive = data.bot_enabled !== false;
+                    const isBotActive = data.bot_enabled !== false && data.bot_enabled !== 0;
                     updateBotStatusPill(isBotActive);
                     if (!isBotActive) {
                         const agentRadio = document.getElementById('role-agent');
@@ -1371,45 +1378,77 @@ function deleteChatFromMenu() {
             if (!currentPhone) return;
             if (role === 'agent') {
                 // When agent mode is selected, pause AI bot immediately so customer responses aren't auto-answered by bot!
-                updateBotStatusPill(false);
                 await toggleContactBot(false, false);
                 document.getElementById('send-meta-cloud').checked = true;
             } else if (role === 'customer') {
                 // Test customer mode: re-enable AI bot
-                updateBotStatusPill(true);
                 await toggleContactBot(true, false);
             }
         }
 
-        async function toggleContactBot(enabled, syncRadio = true) {
+        async function toggleContactBot(enabled, syncRadio = false) {
             if (!currentPhone) return;
-            updateBotStatusPill(enabled);
+            const targetState = !!enabled;
+            const prevState = currentChatBotEnabled;
+            updateBotStatusPill(targetState);
             if (syncRadio) {
                 const agentRadio = document.getElementById('role-agent');
                 const custRadio = document.getElementById('role-customer');
-                if (!enabled && agentRadio) agentRadio.checked = true;
-                if (enabled && custRadio) custRadio.checked = true;
+                if (!targetState && agentRadio) agentRadio.checked = true;
+                if (targetState && custRadio) custRadio.checked = true;
             }
             try {
-                await fetch('/api/dashboard/contact/bot-toggle', {
+                const res = await fetch('/api/dashboard/contact/bot-toggle', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ phone: currentPhone, enabled: enabled })
+                    body: JSON.stringify({ phone: currentPhone, enabled: targetState })
                 });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.success === false) {
+                    updateBotStatusPill(prevState);
+                    alert('❌ Could not toggle AI Bot: ' + (data.error || 'Server error'));
+                    return;
+                }
+                const activeConv = (allConversations || []).find(c => c.phone_number === currentPhone);
+                if (activeConv) activeConv.bot_enabled = targetState;
+                filterConversations();
                 await fetchData(false);
             } catch (e) {
+                updateBotStatusPill(prevState);
                 console.error("Failed to toggle bot:", e);
+                alert('❌ Network error while toggling AI Bot.');
             }
         }
 
         function updateBotStatusPill(enabled) {
+            currentChatBotEnabled = !!enabled;
             const pill = document.getElementById('bot-status-pill');
+            const quickBtn = document.getElementById('chat-bot-quick-toggle-btn');
             const checkbox = document.getElementById('contact-bot-checkbox');
             const menuCheckbox = document.getElementById('menu-contact-bot-checkbox');
             const menuSub = document.getElementById('menu-bot-status-sub');
 
             if (checkbox) checkbox.checked = !!enabled;
             if (menuCheckbox) menuCheckbox.checked = !!enabled;
+
+            if (quickBtn) {
+                if (!currentPhone) {
+                    quickBtn.classList.add('hidden');
+                    quickBtn.classList.remove('flex');
+                } else {
+                    quickBtn.classList.remove('hidden');
+                    quickBtn.classList.add('flex');
+                    if (enabled) {
+                        quickBtn.className = "flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition shadow-xs flex-shrink-0 bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100";
+                        quickBtn.title = "AI Auto-Reply is ON (will answer customer & share live order status) — Click to pause";
+                        quickBtn.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0"></span><i class="fas fa-robot"></i><span>AI ON</span>`;
+                    } else {
+                        quickBtn.className = "flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition shadow-xs flex-shrink-0 bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100";
+                        quickBtn.title = "AI Auto-Reply is Paused — Click to turn AI back ON";
+                        quickBtn.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 flex-shrink-0"></span><i class="fas fa-user-tie"></i><span>AI OFF • Turn ON</span>`;
+                    }
+                }
+            }
 
             if (pill) {
                 if (enabled) {
@@ -1513,7 +1552,7 @@ function deleteChatFromMenu() {
                 const res = await fetch('/api/dashboard/test-ai', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ prompt: promptText })
+                    body: JSON.stringify({ prompt: promptText, phone: currentPhone || '' })
                 });
                 if (res.ok) {
                     const data = await res.json();
@@ -3130,10 +3169,24 @@ function deleteChatFromMenu() {
             filterConversations();
         }
 
+        function clearInboxSearch() {
+            const inp = document.getElementById('search-input');
+            if (inp) {
+                inp.value = '';
+                inp.focus();
+            }
+            filterConversations();
+        }
+
         function filterConversations() {
-            const q = (document.getElementById('search-input')?.value || '').toLowerCase();
+            const rawQ = (document.getElementById('search-input')?.value || '').trim();
+            const q = rawQ.toLowerCase();
+            const clrBtn = document.getElementById('inbox-search-clear-btn');
+            if (clrBtn) {
+                clrBtn.classList.toggle('hidden', q.length === 0);
+            }
             let filtered = allConversations || [];
-            
+
             // Filter by 24-Hour Free Window if selected
             if (currentInboxFilter === 'free_window') {
                 filtered = filtered.filter(c => c.free_window_active === true);
@@ -3150,13 +3203,29 @@ function deleteChatFromMenu() {
             }
 
             if (q) {
-                filtered = filtered.filter(c => 
-                    (c.phone_number && c.phone_number.toLowerCase().includes(q)) ||
-                    (c.sender_name && c.sender_name.toLowerCase().includes(q)) ||
-                    (c.last_message && c.last_message.toLowerCase().includes(q)) ||
-                    (c.active_order && c.active_order.order_code && c.active_order.order_code.toLowerCase().includes(q)) ||
-                    (c.process_tag && c.process_tag.assigned_to_name && c.process_tag.assigned_to_name.toLowerCase().includes(q))
-                );
+                filtered = filtered.filter(c => {
+                    const ord = c.active_order || {};
+                    const stLabel = (ord.stage_meta && ord.stage_meta.label) ? ord.stage_meta.label : '';
+                    const haystack = [
+                        c.phone_number,
+                        c.sender_name,
+                        c.last_message,
+                        c.contact_tags,
+                        c.process_tag && c.process_tag.assigned_to_name,
+                        c.process_tag && c.process_tag.stage_label,
+                        ord.order_code,
+                        ord.customer_name,
+                        ord.title,
+                        ord.service_type,
+                        ord.requirements,
+                        ord.invoice_number,
+                        ord.dispatch_tracking,
+                        ord.stage,
+                        stLabel,
+                        ord.current_assignee_name
+                    ].filter(Boolean).join(' ').toLowerCase();
+                    return haystack.includes(q);
+                });
             }
             renderConversations(filtered);
         }
@@ -5354,11 +5423,9 @@ function deleteChatFromMenu() {
             let actionsHtml = '';
             if (st === 'pending_approval' && isSalesOrAdmin) {
                 actionsHtml += `<button type="button" onclick="approveOrderAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">✅ Approve &amp; Auto-Assign Designer</button>`;
-                actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id}, 'designer')" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold text-[11px]">Pick Designer</button>`;
                 actionsHtml += `<button type="button" onclick="rejectOrderAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-[11px]">Reject</button>`;
             } else if (st === 'waiting_designer' && isSalesOrAdmin) {
                 actionsHtml += `<span class="px-2 py-1 rounded-lg bg-orange-100 text-orange-800 font-bold text-[10px]">⏳ Queued for Free Designer</span>`;
-                actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id}, 'designer')" class="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px]">Assign Designer</button>`;
             } else if (st === 'designing' && (isSalesOrAdmin || role === 'designer')) {
                 actionsHtml += `<button type="button" onclick="sendDesignApprovalTemplate(${order.id})" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px]">🎨 Send Final Design Approval Template</button>`;
                 actionsHtml += `<button type="button" onclick="approveDesignToProductionAction(${order.id})" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px]">Approved → Move to Production</button>`;
@@ -5380,8 +5447,10 @@ function deleteChatFromMenu() {
                 actionsHtml += `<button type="button" onclick="openCreateOrderModal('${escapeHtml(currentPhone)}', '${escapeHtml(currentContactName)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">+ Repeat Order</button>`;
             }
 
-            if (isSalesOrAdmin && !['completed', 'rejected'].includes(st) && st !== 'pending_approval') {
-                actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id}, 'designer')" title="Reassign Staff" class="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-[11px]"><i class="fas fa-user-pen"></i></button>`;
+            actionsHtml += `<button type="button" onclick="sendOrderStatusAction(${order.id})" title="Send live order status message to customer" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-circle-info mr-1"></i>Send Status</button>`;
+            actionsHtml += `<button type="button" onclick="openEditOrderModal(${order.id})" title="Edit order specs, quantity, size, requirements or billing" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit Order</button>`;
+            if (isSalesOrAdmin) {
+                actionsHtml += `<button type="button" onclick="openAssignOrderModal(${order.id})" title="Reassign or move order to Designer, Production, Accounts, or Dispatch" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 font-bold text-[11px]"><i class="fas fa-people-arrows mr-1"></i>Reassign</button>`;
             }
             actionsHtml += `<button type="button" onclick="openOrderHistoryModal(${order.id})" title="View Stage Timeline" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-bold text-[11px]"><i class="fas fa-clock-rotate-left mr-1"></i>Timeline</button>`;
 
@@ -5484,9 +5553,160 @@ function deleteChatFromMenu() {
             }
         }
 
-        async function openAssignOrderModal(orderId, defaultRole = 'designer') {
+        function findOrderById(orderId) {
+            const idNum = Number(orderId);
+            if (activeChatOrder && Number(activeChatOrder.id) === idNum) return activeChatOrder;
+            const fromList = (allOrders || []).find(o => Number(o.id) === idNum);
+            if (fromList) return fromList;
+            const convMatch = (allConversations || []).find(c => c.active_order && Number(c.active_order.id) === idNum);
+            return convMatch ? convMatch.active_order : null;
+        }
+
+        function openEditOrderModal(orderId) {
+            const ord = findOrderById(orderId);
+            if (!ord) {
+                alert('Order details not loaded yet — please refresh and try again.');
+                return;
+            }
+            const role = currentUser?.role || 'sales';
+            const canBillDisp = ['superadmin', 'sales', 'accounts', 'dispatch'].includes(role);
+            document.getElementById('edit-order-id').value = String(ord.id);
+            const codeBadge = document.getElementById('edit-order-code-badge');
+            if (codeBadge) codeBadge.textContent = `${ord.order_code || ''} • ${(ord.stage_meta && ord.stage_meta.short_label) || ord.stage || ''}`;
+            document.getElementById('edit-ord-phone').value = ord.phone_number || '';
+            document.getElementById('edit-ord-cust-name').value = ord.customer_name || '';
+            document.getElementById('edit-ord-title').value = ord.title || '';
+
+            const svcSel = document.getElementById('edit-ord-service');
+            if (svcSel) {
+                const svc = ord.service_type || 'General Printing';
+                if (!Array.from(svcSel.options).some(opt => opt.value === svc)) {
+                    const opt = document.createElement('option');
+                    opt.value = svc;
+                    opt.textContent = svc;
+                    svcSel.appendChild(opt);
+                }
+                svcSel.value = svc;
+            }
+
+            document.getElementById('edit-ord-qty').value = ord.quantity || '';
+            document.getElementById('edit-ord-size').value = ord.size_specs || '';
+            document.getElementById('edit-ord-est').value = String(ord.estimated_amount ?? 0);
+            document.getElementById('edit-ord-priority').value = ord.priority || 'normal';
+            document.getElementById('edit-ord-due').value = ord.due_date || '';
+            document.getElementById('edit-ord-reqs').value = ord.requirements || '';
+
+            const billBox = document.getElementById('edit-ord-billing-dispatch-box');
+            if (billBox) billBox.classList.toggle('hidden', !canBillDisp);
+            document.getElementById('edit-ord-final-bill').value = String(ord.final_bill_amount ?? 0);
+            document.getElementById('edit-ord-advance').value = String(ord.advance_paid ?? 0);
+            document.getElementById('edit-ord-balance').value = String(ord.balance_due ?? 0);
+            document.getElementById('edit-ord-invoice').value = ord.invoice_number || '';
+            document.getElementById('edit-ord-bill-status').value = ord.bill_status || 'unbilled';
+            document.getElementById('edit-ord-tracking').value = ord.dispatch_tracking || '';
+            document.getElementById('edit-ord-address').value = ord.delivery_address || '';
+
+            document.getElementById('edit-ord-notes').value = '';
+            document.getElementById('edit-ord-notify').checked = false;
+            document.getElementById('order-edit-modal')?.classList.remove('hidden');
+        }
+        function closeEditOrderModal() { document.getElementById('order-edit-modal')?.classList.add('hidden'); }
+
+        function recalcEditOrderBalance() {
+            const tot = Number(document.getElementById('edit-ord-final-bill')?.value || 0);
+            const adv = Number(document.getElementById('edit-ord-advance')?.value || 0);
+            const balEl = document.getElementById('edit-ord-balance');
+            if (balEl) balEl.value = Math.max(0, tot - adv).toFixed(2);
+        }
+
+        async function handleEditOrderSubmit(e) {
+            e.preventDefault();
+            const btn = document.getElementById('ord-edit-save-btn');
+            if (btn) btn.disabled = true;
+            try {
+                const payload = {
+                    order_id: Number(document.getElementById('edit-order-id').value),
+                    customer_name: document.getElementById('edit-ord-cust-name').value.trim(),
+                    title: document.getElementById('edit-ord-title').value.trim(),
+                    service_type: document.getElementById('edit-ord-service').value,
+                    quantity: document.getElementById('edit-ord-qty').value.trim(),
+                    size_specs: document.getElementById('edit-ord-size').value.trim(),
+                    estimated_amount: Number(document.getElementById('edit-ord-est').value || 0),
+                    priority: document.getElementById('edit-ord-priority').value,
+                    due_date: document.getElementById('edit-ord-due').value,
+                    requirements: document.getElementById('edit-ord-reqs').value.trim(),
+                    edit_notes: document.getElementById('edit-ord-notes').value.trim(),
+                    notify_customer: !!document.getElementById('edit-ord-notify').checked
+                };
+                const role = currentUser?.role || 'sales';
+                if (['superadmin', 'sales', 'accounts', 'dispatch'].includes(role)) {
+                    payload.final_bill_amount = Number(document.getElementById('edit-ord-final-bill').value || 0);
+                    payload.advance_paid = Number(document.getElementById('edit-ord-advance').value || 0);
+                    payload.balance_due = Number(document.getElementById('edit-ord-balance').value || 0);
+                    payload.invoice_number = document.getElementById('edit-ord-invoice').value.trim();
+                    payload.bill_status = document.getElementById('edit-ord-bill-status').value;
+                    payload.dispatch_tracking = document.getElementById('edit-ord-tracking').value.trim();
+                    payload.delivery_address = document.getElementById('edit-ord-address').value.trim();
+                }
+
+                const res = await fetch('/api/dashboard/orders/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.success) {
+                    closeEditOrderModal();
+                    alert(`✅ ${data.message}`);
+                    await fetchData(true);
+                    if (activeTab === 'orders') fetchOrders();
+                } else {
+                    alert('❌ ' + (data.error || data.message || 'Could not update order'));
+                }
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function sendOrderStatusAction(orderId) {
+            const ord = findOrderById(orderId);
+            if (!confirm(`Send live DB order status summary for ${ord ? ord.order_code : 'this order'} to customer on WhatsApp?`)) return;
+            const res = await fetch('/api/dashboard/orders/send-status', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: Number(orderId), lang: 'en', send_via_meta: true })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                alert(`✅ Live order status sent to customer!${data.meta_sent ? '' : ' (Recorded locally)'}`);
+                await fetchData(true);
+            } else {
+                alert('❌ ' + (data.error || 'Could not send live order status'));
+            }
+        }
+
+        async function openAssignOrderModal(orderId, defaultRole = '') {
+            const ord = findOrderById(orderId);
+            let roleToPick = defaultRole;
+            if (!roleToPick && ord) {
+                const st = ord.stage || '';
+                if (['production'].includes(st)) roleToPick = 'production';
+                else if (st === 'accounts') roleToPick = 'accounts';
+                else if (st === 'dispatch') roleToPick = 'dispatch';
+                else roleToPick = 'designer';
+            }
+            if (!roleToPick) roleToPick = 'designer';
+
             document.getElementById('assign-order-id').value = String(orderId);
-            document.getElementById('assign-role').value = defaultRole;
+            document.getElementById('assign-role').value = roleToPick;
+            const sumEl = document.getElementById('assign-order-summary');
+            if (sumEl) {
+                sumEl.textContent = ord
+                    ? `${ord.order_code} • ${ord.title} (${(ord.stage_meta && ord.stage_meta.short_label) || ord.stage})`
+                    : '';
+            }
+            const notesEl = document.getElementById('assign-notes');
+            if (notesEl) notesEl.value = '';
             if (!teamUsers || teamUsers.length === 0) await fetchTeamUsers();
             populateAssignUserDropdown();
             document.getElementById('order-assign-modal')?.classList.remove('hidden');
@@ -5514,6 +5734,7 @@ function deleteChatFromMenu() {
                 order_id: Number(document.getElementById('assign-order-id').value),
                 role: document.getElementById('assign-role').value,
                 user_id: Number(document.getElementById('assign-user-id').value),
+                notes: (document.getElementById('assign-notes')?.value || '').trim(),
                 move_stage: !!document.getElementById('assign-move-stage').checked,
                 notify_customer: !!document.getElementById('assign-notify-cust').checked
             };
@@ -5525,7 +5746,8 @@ function deleteChatFromMenu() {
             const data = await res.json();
             if (res.ok && data.success) {
                 closeAssignOrderModal();
-                alert(`✅ ${data.message}`);
+                const autoCnt = Array.isArray(data.auto_assigned_next) ? data.auto_assigned_next.length : 0;
+                alert(`✅ ${data.message}${autoCnt > 0 ? `\n✨ ${autoCnt} queued order(s) auto-assigned to free designer.` : ''}`);
                 await fetchData(true);
                 if (activeTab === 'orders') fetchOrders();
             } else {
@@ -5724,6 +5946,21 @@ function deleteChatFromMenu() {
             renderOrdersPipeline();
         }
 
+        function handleOrdersSearch() {
+            currentOrdersSearchQuery = (document.getElementById('orders-search-input')?.value || '').trim().toLowerCase();
+            renderOrdersPipeline();
+        }
+
+        function clearOrdersSearch() {
+            const inp = document.getElementById('orders-search-input');
+            if (inp) {
+                inp.value = '';
+                inp.focus();
+            }
+            currentOrdersSearchQuery = '';
+            renderOrdersPipeline();
+        }
+
         function openChatFromOrder(phone, name) {
             switchTab('chats');
             selectChat(phone, name, 'whatsapp');
@@ -5734,8 +5971,47 @@ function deleteChatFromMenu() {
             const badges = document.getElementById('orders-designers-badges');
             const summaryEl = document.getElementById('orders-stage-summary');
             const listEl = document.getElementById('orders-pipeline-list');
+            const countEl = document.getElementById('orders-search-count');
+            const clearBtn = document.getElementById('orders-search-clear-btn');
+            const searchInp = document.getElementById('orders-search-input');
             const role = currentUser?.role || 'sales';
             const isSalesOrAdmin = (role === 'superadmin' || role === 'sales');
+
+            if (searchInp) {
+                currentOrdersSearchQuery = (searchInp.value || '').trim().toLowerCase();
+            }
+            if (clearBtn) {
+                clearBtn.classList.toggle('hidden', currentOrdersSearchQuery.length === 0);
+            }
+
+            const searchedOrders = currentOrdersSearchQuery
+                ? (allOrders || []).filter(o => {
+                    const m = o.stage_meta || {};
+                    const hay = [
+                        o.order_code,
+                        o.customer_name,
+                        o.phone_number,
+                        o.title,
+                        o.service_type,
+                        o.quantity,
+                        o.size_specs,
+                        o.requirements,
+                        o.invoice_number,
+                        o.dispatch_tracking,
+                        o.delivery_address,
+                        o.stage,
+                        m.label,
+                        m.short_label,
+                        o.sales_name,
+                        o.designer_name,
+                        o.production_name,
+                        o.accounts_name,
+                        o.dispatch_name,
+                        o.current_assignee_name
+                    ].filter(Boolean).join(' ').toLowerCase();
+                    return hay.includes(currentOrdersSearchQuery);
+                })
+                : (allOrders || []);
 
             if (strip && badges) {
                 if (isSalesOrAdmin && ordersDesignersPool.length > 0) {
@@ -5763,19 +6039,26 @@ function deleteChatFromMenu() {
                     { key: 'completed', label: 'Completed' }
                 ];
                 summaryEl.innerHTML = stages.map(s => {
-                    const cnt = s.key === 'all' ? allOrders.length : allOrders.filter(o => o.stage === s.key).length;
+                    const cnt = s.key === 'all' ? searchedOrders.length : searchedOrders.filter(o => o.stage === s.key).length;
                     const active = currentOrdersStageFilter === s.key;
                     return `<button type="button" onclick="setOrdersStageFilter('${s.key}')" class="px-3 py-1.5 rounded-xl font-bold border transition ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">${s.label} (${cnt})</button>`;
                 }).join('');
             }
 
-            if (!listEl) return;
             const visible = currentOrdersStageFilter === 'all'
-                ? allOrders
-                : allOrders.filter(o => o.stage === currentOrdersStageFilter);
+                ? searchedOrders
+                : searchedOrders.filter(o => o.stage === currentOrdersStageFilter);
+
+            if (countEl) {
+                countEl.textContent = currentOrdersSearchQuery
+                    ? `${visible.length} of ${(allOrders || []).length} orders`
+                    : `${visible.length} orders`;
+            }
+
+            if (!listEl) return;
 
             if (visible.length === 0) {
-                listEl.innerHTML = `<div class="col-span-full p-8 text-center text-slate-400 text-xs">No printing orders visible in this stage for your role.</div>`;
+                listEl.innerHTML = `<div class="col-span-full p-8 text-center text-slate-400 text-xs">${currentOrdersSearchQuery ? `No orders matching "${escapeHtml(currentOrdersSearchQuery)}".` : 'No printing orders visible in this stage for your role.'}</div>`;
                 return;
             }
 
@@ -5797,6 +6080,11 @@ function deleteChatFromMenu() {
                 } else if (o.stage === 'dispatch' && (isSalesOrAdmin || role === 'dispatch')) {
                     btns += `<button type="button" onclick="openDispatchModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-teal-600 text-white font-bold text-[11px]">Dispatch / Complete</button>`;
                 }
+                btns += `<button type="button" onclick="openEditOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit</button>`;
+                if (isSalesOrAdmin) {
+                    btns += `<button type="button" onclick="openAssignOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 font-bold text-[11px]"><i class="fas fa-people-arrows mr-1"></i>Reassign</button>`;
+                }
+                btns += `<button type="button" onclick="sendOrderStatusAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-circle-info mr-1"></i>Status</button>`;
                 btns += `<button type="button" onclick="openOrderHistoryModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]">Timeline</button>`;
 
                 return `
