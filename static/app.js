@@ -5442,22 +5442,32 @@ function deleteChatFromMenu() {
             const isSalesOrAdmin = (role === 'superadmin' || role === 'sales');
             bar.classList.remove('hidden');
 
-            if (!order) {
+            if (!order || order.stage === 'completed' || order.stage === 'rejected') {
                 if (!isSalesOrAdmin) {
                     bar.classList.add('hidden');
+                    bar.innerHTML = '';
                     return;
                 }
+                const pillLabel = order
+                    ? 'Sales Executive • Ready for New Order'
+                    : 'Lead Inquiry (AI Requirement Gathering)';
+                const helperTxt = order
+                    ? 'Customer may be asking for a new poster/print — create a fresh order anytime'
+                    : 'Create an order once customer requirements are ready';
                 bar.innerHTML = `
                     <div class="flex items-center space-x-2 min-w-0">
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-700 border border-slate-300">
-                            <i class="fas fa-user-plus mr-1"></i>Lead Inquiry (AI Requirement Gathering)
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-700 border border-slate-300 flex-shrink-0">
+                            <i class="fas fa-user-tie mr-1"></i>${pillLabel}
                         </span>
-                        <span class="text-[11px] text-slate-500 hidden sm:inline truncate">Create an order once customer requirements are ready</span>
+                        <span class="text-[11px] text-slate-500 hidden sm:inline truncate">${helperTxt}</span>
                     </div>
-                    <button type="button" onclick="openCreateOrderModal('${escapeHtml(currentPhone)}', '${escapeHtml(currentContactName)}')"
-                            class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shadow-xs transition flex items-center space-x-1">
-                        <i class="fas fa-plus"></i><span>Create Printing Order</span>
-                    </button>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <button type="button" onclick="openCreateOrderModal('${escapeHtml(currentPhone)}', '${escapeHtml(currentContactName)}')"
+                                class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shadow-xs transition flex items-center space-x-1">
+                            <i class="fas fa-plus"></i><span>${order ? 'Create New Order' : 'Create Printing Order'}</span>
+                        </button>
+                        ${order ? `<button type="button" onclick="openOrderHistoryModal(${order.id})" title="View Past Order History" class="px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-500 border border-slate-300 font-bold text-[11px]"><i class="fas fa-clock-rotate-left mr-1"></i>Last Order</button>` : ''}
+                    </div>
                 `;
                 return;
             }
@@ -5488,9 +5498,6 @@ function deleteChatFromMenu() {
             } else if (st === 'dispatch' && (isSalesOrAdmin || role === 'dispatch')) {
                 actionsHtml += `<span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 font-mono font-bold text-[10px]">Inv: ${escapeHtml(order.invoice_number || '-')} | Bill: ₹${order.final_bill_amount || 0} | Due: ₹${order.balance_due || 0}</span>`;
                 actionsHtml += `<button type="button" onclick="openDispatchModal(${order.id})" class="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px]">🚚 Dispatch / Complete Order</button>`;
-            } else if (st === 'completed' && isSalesOrAdmin) {
-                actionsHtml += `<span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[10px]">🎉 Delivered &amp; Completed</span>`;
-                actionsHtml += `<button type="button" onclick="openCreateOrderModal('${escapeHtml(currentPhone)}', '${escapeHtml(currentContactName)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">+ Repeat Order</button>`;
             }
 
             actionsHtml += `<button type="button" onclick="sendOrderStatusAction(${order.id})" title="Send live order status message to customer" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-circle-info mr-1"></i>Send Status</button>`;
@@ -6110,27 +6117,35 @@ function deleteChatFromMenu() {
 
             listEl.innerHTML = visible.map(o => {
                 const m = o.stage_meta || {};
+                const isLocked = (o.stage === 'completed' || o.stage === 'rejected');
                 let btns = `<button type="button" onclick="openChatFromOrder('${escapeHtml(o.phone_number)}', '${escapeHtml(o.customer_name)}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-comments mr-1"></i>Open Chat</button>`;
-                if (o.stage === 'pending_approval' && isSalesOrAdmin) {
-                    btns += `<button type="button" onclick="approveOrderAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">Approve &amp; Auto-Assign</button>`;
-                } else if (o.stage === 'waiting_designer' && isSalesOrAdmin) {
-                    btns += `<button type="button" onclick="openAssignOrderModal(${o.id}, 'designer')" class="px-2.5 py-1 rounded-lg bg-purple-600 text-white font-bold text-[11px]">Assign Designer</button>`;
-                } else if (o.stage === 'designing' && (isSalesOrAdmin || role === 'designer')) {
-                    btns += `<button type="button" onclick="sendDesignApprovalTemplate(${o.id})" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold text-[11px]">Send Design Approval</button>`;
-                } else if (o.stage === 'design_approval_sent' && (isSalesOrAdmin || role === 'designer')) {
-                    btns += `<button type="button" onclick="approveDesignToProductionAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold text-[11px]">Move to Production</button>`;
-                } else if (o.stage === 'production' && (isSalesOrAdmin || role === 'production')) {
-                    btns += `<button type="button" onclick="completeProductionAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 text-white font-bold text-[11px]">Complete Production</button>`;
-                } else if (o.stage === 'accounts' && (isSalesOrAdmin || role === 'accounts')) {
-                    btns += `<button type="button" onclick="openBillModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 text-white font-bold text-[11px]">Create &amp; Send Bill</button>`;
-                } else if (o.stage === 'dispatch' && (isSalesOrAdmin || role === 'dispatch')) {
-                    btns += `<button type="button" onclick="openDispatchModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-teal-600 text-white font-bold text-[11px]">Dispatch / Complete</button>`;
+                if (isLocked) {
+                    if (isSalesOrAdmin) {
+                        btns += `<button type="button" onclick="openCreateOrderModal('${escapeHtml(o.phone_number)}', '${escapeHtml(o.customer_name)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]"><i class="fas fa-plus mr-1"></i>New Order</button>`;
+                    }
+                    btns += `<span class="px-2 py-1 rounded-lg bg-slate-100 text-slate-500 border border-slate-200 font-bold text-[10px]"><i class="fas fa-lock mr-1"></i>Locked</span>`;
+                } else {
+                    if (o.stage === 'pending_approval' && isSalesOrAdmin) {
+                        btns += `<button type="button" onclick="approveOrderAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">Approve &amp; Auto-Assign</button>`;
+                    } else if (o.stage === 'waiting_designer' && isSalesOrAdmin) {
+                        btns += `<button type="button" onclick="openAssignOrderModal(${o.id}, 'designer')" class="px-2.5 py-1 rounded-lg bg-purple-600 text-white font-bold text-[11px]">Assign Designer</button>`;
+                    } else if (o.stage === 'designing' && (isSalesOrAdmin || role === 'designer')) {
+                        btns += `<button type="button" onclick="sendDesignApprovalTemplate(${o.id})" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold text-[11px]">Send Design Approval</button>`;
+                    } else if (o.stage === 'design_approval_sent' && (isSalesOrAdmin || role === 'designer')) {
+                        btns += `<button type="button" onclick="approveDesignToProductionAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold text-[11px]">Move to Production</button>`;
+                    } else if (o.stage === 'production' && (isSalesOrAdmin || role === 'production')) {
+                        btns += `<button type="button" onclick="completeProductionAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 text-white font-bold text-[11px]">Complete Production</button>`;
+                    } else if (o.stage === 'accounts' && (isSalesOrAdmin || role === 'accounts')) {
+                        btns += `<button type="button" onclick="openBillModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-cyan-600 text-white font-bold text-[11px]">Create &amp; Send Bill</button>`;
+                    } else if (o.stage === 'dispatch' && (isSalesOrAdmin || role === 'dispatch')) {
+                        btns += `<button type="button" onclick="openDispatchModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-teal-600 text-white font-bold text-[11px]">Dispatch / Complete</button>`;
+                    }
+                    btns += `<button type="button" onclick="openEditOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit</button>`;
+                    if (isSalesOrAdmin) {
+                        btns += `<button type="button" onclick="openAssignOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 font-bold text-[11px]"><i class="fas fa-people-arrows mr-1"></i>Reassign</button>`;
+                    }
+                    btns += `<button type="button" onclick="sendOrderStatusAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-circle-info mr-1"></i>Status</button>`;
                 }
-                btns += `<button type="button" onclick="openEditOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px]"><i class="fas fa-pen-to-square mr-1"></i>Edit</button>`;
-                if (isSalesOrAdmin) {
-                    btns += `<button type="button" onclick="openAssignOrderModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 font-bold text-[11px]"><i class="fas fa-people-arrows mr-1"></i>Reassign</button>`;
-                }
-                btns += `<button type="button" onclick="sendOrderStatusAction(${o.id})" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px]"><i class="fas fa-circle-info mr-1"></i>Status</button>`;
                 btns += `<button type="button" onclick="openOrderHistoryModal(${o.id})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px]">Timeline</button>`;
 
                 return `

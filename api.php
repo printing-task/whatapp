@@ -499,17 +499,30 @@ if ($routePath === '/api/dashboard/conversations') {
             }
         }
 
-        $stageMeta = $activeOrder ? ($activeOrder['stage_meta'] ?? getOrderStageMeta($activeOrder['stage'])) : getOrderStageMeta('lead');
-        $processTag = [
-            'stage' => $stageMeta['key'],
-            'stage_label' => $stageMeta['label'],
-            'short_label' => $stageMeta['short_label'],
-            'badge_class' => $stageMeta['badge_class'],
-            'icon' => $stageMeta['icon'],
-            'order_id' => $activeOrder ? (int)$activeOrder['id'] : null,
-            'order_code' => $activeOrder ? $activeOrder['order_code'] : null,
-            'assigned_to_name' => $activeOrder ? ($activeOrder['current_assignee_name'] ?: 'Sales / Admin') : 'Sales Team',
-        ];
+        if ($activeOrder && in_array($activeOrder['stage'] ?? '', ['completed', 'rejected'], true)) {
+            $processTag = [
+                'stage' => $activeOrder['stage'],
+                'stage_label' => 'Ready for New Order',
+                'short_label' => 'Sales • New Order',
+                'badge_class' => 'bg-slate-100 text-slate-600 border-slate-200',
+                'icon' => 'fa-user-tie',
+                'order_id' => null,
+                'order_code' => null,
+                'assigned_to_name' => 'Sales Team',
+            ];
+        } else {
+            $stageMeta = $activeOrder ? ($activeOrder['stage_meta'] ?? getOrderStageMeta($activeOrder['stage'])) : getOrderStageMeta('lead');
+            $processTag = [
+                'stage' => $stageMeta['key'],
+                'stage_label' => $stageMeta['label'],
+                'short_label' => $stageMeta['short_label'],
+                'badge_class' => $stageMeta['badge_class'],
+                'icon' => $stageMeta['icon'],
+                'order_id' => $activeOrder ? (int)$activeOrder['id'] : null,
+                'order_code' => $activeOrder ? $activeOrder['order_code'] : null,
+                'assigned_to_name' => $activeOrder ? ($activeOrder['current_assignee_name'] ?: 'Sales / Admin') : 'Sales Team',
+            ];
+        }
 
         $convs[] = [
             "phone_number" => $r['phone_number'],
@@ -2559,6 +2572,11 @@ if ($routePath === '/api/dashboard/orders/assign' && $method === 'POST') {
         echo json_encode(["success" => false, "error" => "Valid Order ID, Department Role, and User ID are required."]);
         exit;
     }
+    if (($order['stage'] ?? '') === 'completed') {
+        http_response_code(400);
+        echo json_encode(["success" => false, "error" => "Completed orders are locked and cannot be reassigned. Please create a new printing order instead."]);
+        exit;
+    }
     $tStmt = $db->prepare("SELECT * FROM users WHERE id = ? AND is_active = 1 LIMIT 1");
     $tStmt->execute([$targetUserId]);
     $targetUser = $tStmt->fetch();
@@ -2580,7 +2598,7 @@ if ($routePath === '/api/dashboard/orders/assign' && $method === 'POST') {
     $oldStage = $order['stage'];
     $oldDesignerId = $order['assigned_designer_id'] ?? null;
     $newStage = $oldStage;
-    if (!empty($body['move_stage']) || ($assignRole === 'designer' && in_array($oldStage, ['pending_approval', 'waiting_designer', 'rejected', 'completed'], true))) {
+    if (!empty($body['move_stage']) || ($assignRole === 'designer' && in_array($oldStage, ['pending_approval', 'waiting_designer', 'rejected'], true))) {
         $newStage = $stageMap[$assignRole] ?? $oldStage;
     }
 

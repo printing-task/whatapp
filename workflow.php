@@ -1092,6 +1092,28 @@ function wfSuggestComplementaryServices(array $order, $lang = 'en') {
     return [$itemLabel, 'Flex Banners, Posters, Visiting Cards, Pamphlets, or Bill Books'];
 }
 
+function wfGetPostCompletionWindow(array $order) {
+    $rawTs = trim((string)($order['completed_at'] ?? '')) ?: trim((string)($order['updated_at'] ?? ''));
+    if ($rawTs === '') {
+        return ['within_1h' => false, 'elapsed_seconds' => 0, 'remaining_minutes' => 0];
+    }
+    $clean = str_replace('T', ' ', rtrim($rawTs, 'Z'));
+    $ts = strtotime($clean . ' UTC');
+    if ($ts === false || $ts <= 0) {
+        $ts = strtotime($rawTs);
+    }
+    if ($ts === false || $ts <= 0) {
+        return ['within_1h' => false, 'elapsed_seconds' => 0, 'remaining_minutes' => 0];
+    }
+    $elapsed = max(0, time() - $ts);
+    $within = ($elapsed <= 3600);
+    return [
+        'within_1h' => $within,
+        'elapsed_seconds' => $elapsed,
+        'remaining_minutes' => $within ? max(1, (int)ceil((3600 - $elapsed) / 60)) : 0,
+    ];
+}
+
 function wfBuildOrderStatusSummary(array $order, $lang = 'en') {
     $stage = $order['stage'] ?? 'pending_approval';
     $meta = $order['stage_meta'] ?? getOrderStageMeta($stage);
@@ -1115,59 +1137,75 @@ function wfBuildOrderStatusSummary(array $order, $lang = 'en') {
     $specsSuffix = !empty($specBits) ? ' (' . implode(' • ', $specBits) . ')' : '';
     $langKey = in_array($lang, ['en', 'hinglish', 'hi'], true) ? $lang : 'en';
 
-    // Completed order -> warm returning-customer summary instead of stiff "currently at: Order Completed"
+    // Completed order -> 1-hour correction window check + warm next-order focus
     if ($stage === 'completed') {
         list($repeatItem, $crossSell) = wfSuggestComplementaryServices($order, $langKey);
+        $win = wfGetPostCompletionWindow($order);
         $billNote = '';
         if ($inv !== '' || $finalAmt > 0) {
             $billNote = ($inv !== '' ? "Invoice *{$inv}*" : 'Final Bill') . ($finalAmt > 0 ? " (₹" . number_format($finalAmt, 2, '.', '') . ")" : '');
         }
         $trackNote = $tracking !== '' ? " | Tracking: *{$tracking}*" : '';
 
+        if ($win['within_1h']) {
+            $rem = $win['remaining_minutes'];
+            if ($langKey === 'hi') {
+                $lines = [
+                    "✅ नमस्ते *{$custName}*! आपका ऑर्डर *{$code}* (*{$itemLabel}*{$specsSuffix}) अभी हाल ही में कम्प्लीट और डिलीवर हो चुका है।",
+                ];
+                if ($billNote !== '' || $trackNote !== '') $lines[] = "🧾 {$billNote}{$trackNote}";
+                $lines[] = "";
+                $lines[] = "कृपया बताएं आज हम आपकी क्या मदद करें?";
+                $lines[] = "• ✏️ *कोई सुधार (Correction)?* अगर ऑर्डर में कोई त्रुटि हो तो हमारे *1-घंटे के करेक्शन विंडो* (~{$rem} मिनट शेष) में यहीं बताएं — हमारी सेल्स टीम तुरंत मदद करेगी।";
+                $lines[] = "• 🆕 *नया ऑर्डर?* क्या *{$repeatItem}* का रिप्रिंट या कोई नया प्रिंट जैसे *{$crossSell}* बनवाना है?";
+                return implode("\n", $lines);
+            }
+            if ($langKey === 'hinglish') {
+                $lines = [
+                    "✅ Namaste *{$custName}*! Aapka order *{$code}* (*{$itemLabel}*{$specsSuffix}) abhi haal hi me complete aur deliver hua hai.",
+                ];
+                if ($billNote !== '' || $trackNote !== '') $lines[] = "🧾 {$billNote}{$trackNote}";
+                $lines[] = "";
+                $lines[] = "Bataiye aapko kya madad chahiye?";
+                $lines[] = "• ✏️ *Koi Correction?* Agar is order me koi correction ya galti hai toh hamare *1-hour correction window* (~{$rem} min left) ke andar yahin batayein.";
+                $lines[] = "• 🆕 *Naya Order?* Ya naya kuch print karwana hai jaise *{$crossSell}* (ya *{$repeatItem}* repeat)?";
+                return implode("\n", $lines);
+            }
+            $lines = [
+                "✅ Hi *{$custName}*! Your order *{$code}* (*{$itemLabel}*{$specsSuffix}) was just completed and delivered.",
+            ];
+            if ($billNote !== '' || $trackNote !== '') $lines[] = "🧾 {$billNote}{$trackNote}";
+            $lines[] = "";
+            $lines[] = "How can we help you right now?";
+            $lines[] = "• ✏️ *Need a correction?* If you notice any issue, let us know within our *1-hour post-completion window* (~{$rem} min left) so our Sales Executive can assist immediately.";
+            $lines[] = "• 🆕 *Place a new order:* Start a *{$crossSell}* or repeat your *{$repeatItem}*.";
+            return implode("\n", $lines);
+        }
+
         if ($langKey === 'hi') {
             $lines = [
-                "✅ नमस्ते *{$custName}*! आपका पिछला ऑर्डर *{$code}* (*{$itemLabel}*{$specsSuffix}) पहले ही डिलीवर और कम्प्लीट हो चुका है।",
+                "नमस्ते *{$custName}* जी! आपका पिछला *{$itemLabel}* (*{$code}*) पहले ही डिलीवर हो चुका है।",
             ];
-            if ($billNote !== '' || $trackNote !== '') {
-                $lines[] = "🧾 {$billNote}{$trackNote}";
-            }
+            if ($billNote !== '' || $trackNote !== '') $lines[] = "🧾 {$billNote}{$trackNote}";
             $lines[] = "";
-            $lines[] = "बताइए आज हम आपकी क्या मदद करें?";
-            $lines[] = "• 🔄 *{$repeatItem}* का दोबारा रिप्रिंट (Repeat Order) चाहिए?";
-            $lines[] = "• 🆕 या कुछ नया बनवाना है जैसे *{$crossSell}*?";
-            $lines[] = "";
-            $lines[] = "बस बताएं आपको क्या प्रिंट करवाना है!";
+            $lines[] = "बताइए आज आप कौन-सा *नया प्रिंटिंग ऑर्डर* बनवाना चाहते हैं (जैसे *{$crossSell}* या *{$repeatItem}* रिपीट)? हमारी सेल्स टीम नया ऑर्डर शुरू करने के लिए तैयार है!";
             return implode("\n", $lines);
         }
-
         if ($langKey === 'hinglish') {
             $lines = [
-                "✅ Namaste *{$custName}*! Aapka pichhla order *{$code}* (*{$itemLabel}*{$specsSuffix}) deliver aur complete ho chuka hai.",
+                "Namaste *{$custName}* ji! Aapka pichhla *{$itemLabel}* (*{$code}*) pehle hi deliver ho chuka hai.",
             ];
-            if ($billNote !== '' || $trackNote !== '') {
-                $lines[] = "🧾 {$billNote}{$trackNote}";
-            }
+            if ($billNote !== '' || $trackNote !== '') $lines[] = "🧾 {$billNote}{$trackNote}";
             $lines[] = "";
-            $lines[] = "Bataiye aaj aapko kya print karwana hai?";
-            $lines[] = "• 🔄 Kya *{$repeatItem}* ka repeat / reprint order chahiye?";
-            $lines[] = "• 🆕 Ya naya kuch banwana hai jaise *{$crossSell}*?";
-            $lines[] = "";
-            $lines[] = "Apni requirement yahin bhej dijiye!";
+            $lines[] = "Bataiye aaj aap kaun-sa *naya printing order* start karna chahte hain (jaise *{$crossSell}* ya *{$repeatItem}* repeat)?";
             return implode("\n", $lines);
         }
-
         $lines = [
-            "✅ Hi *{$custName}*! Your last order *{$code}* for *{$itemLabel}*{$specsSuffix} has already been completed and delivered.",
+            "Hi *{$custName}*! Your previous *{$itemLabel}* order (*{$code}*) has been delivered.",
         ];
-        if ($billNote !== '' || $trackNote !== '') {
-            $lines[] = "🧾 {$billNote}{$trackNote}";
-        }
+        if ($billNote !== '' || $trackNote !== '') $lines[] = "🧾 {$billNote}{$trackNote}";
         $lines[] = "";
-        $lines[] = "What would you like to print next?";
-        $lines[] = "• 🔄 *Repeat Order:* Reorder your *{$repeatItem}*";
-        $lines[] = "• 🆕 *New Print Job:* Start a *{$crossSell}*";
-        $lines[] = "";
-        $lines[] = "Just let us know what you need!";
+        $lines[] = "What new printing order can we start for you today? (For example *{$crossSell}* or a repeat of *{$repeatItem}*!)";
         return implode("\n", $lines);
     }
 
@@ -1316,13 +1354,25 @@ function wfBuildContextualGreeting($latestOrder = null, $lang = 'en') {
         list($repeatItem, $crossSell) = wfSuggestComplementaryServices($latestOrder, $langKey);
 
         if ($stage === 'completed') {
+            $win = wfGetPostCompletionWindow($latestOrder);
+            if ($win['within_1h']) {
+                $rem = $win['remaining_minutes'];
+                if ($langKey === 'hi') {
+                    return "👋 *नमस्ते {$custName} जी! printingtask में आपका स्वागत है*\n\nआपका *{$itemLabel}* (*{$code}*) ऑर्डर अभी हाल ही में कम्प्लीट हुआ है।\n\nबताइए आज हम आपकी क्या मदद करें?\n• ✏️ *क्या उस ऑर्डर में कोई सुधार (Correction) चाहिए?* (हमारे *1-घंटे के करेक्शन विंडो* में ~{$rem} मिनट शेष हैं)\n• 🆕 या कोई *नया प्रिंटिंग ऑर्डर* चाहिए जैसे *{$crossSell}* (या *{$repeatItem}* रिपीट)?";
+                }
+                if ($langKey === 'hinglish') {
+                    return "👋 *Namaste {$custName} ji! printingtask me swagat hai*\n\nAapka *{$itemLabel}* (*{$code}*) order abhi haal hi me complete hua hai.\n\nBataiye aapko kya madad chahiye?\n• ✏️ *Kya is order me koi correction chahiye?* (*1-hour correction window* me ~{$rem} min left hain)\n• 🆕 Ya naya order banana hai jaise *{$crossSell}* (ya *{$repeatItem}* repeat)?";
+                }
+                return "👋 *Hi {$custName}! Welcome back to printingtask*\n\nYour *{$itemLabel}* order (*{$code}*) was completed recently.\n\nHow can we help you right now?\n• ✏️ *Any correction needed* on that order? (Available within our *1-hour window* — ~{$rem} min remaining)\n• 🆕 Or would you like to place a *new printing order* (*{$crossSell}*, or repeat *{$repeatItem}*)?";
+            }
+
             if ($langKey === 'hi') {
-                return "👋 *नमस्ते {$custName} जी! printingtask में फिर से स्वागत है*\n\nउम्मीद है आपका पिछला *{$itemLabel}* (*{$code}*) ऑर्डर आपको पसंद आया होगा!\n\nबताइए आज हम आपके लिए क्या प्रिंट करें?\n• 🔄 क्या *{$repeatItem}* का दोबारा ऑर्डर चाहिए?\n• 🆕 या कोई नया प्रिंट जैसे *{$crossSell}*?\n\nअपना साइज, क्वांटिटी या जरूरत यहीं बताएं!";
+                return "👋 *नमस्ते {$custName} जी! printingtask में फिर से स्वागत है*\n\nबताइए आज आप कौन-सा *नया प्रिंटिंग ऑर्डर* बनवाना चाहते हैं?\n• 🖨️ *{$crossSell}*\n• 🔄 या अपने पिछले *{$repeatItem}* का नया रिप्रिंट ऑर्डर?\n\nबस अपना साइज, क्वांटिटी या विवरण भेजें!";
             }
             if ($langKey === 'hinglish') {
-                return "👋 *Namaste {$custName} ji! printingtask me dobara swagat hai*\n\nUmmid hai aapka pichhla *{$itemLabel}* (*{$code}*) ka kaam achha laga hoga!\n\nBataiye aaj aap kya print karwana chahte hain?\n• 🔄 Kya *{$repeatItem}* ka repeat order chahiye?\n• 🆕 Ya kuch naya banwana hai jaise *{$crossSell}*?\n\nBas apna product, size aur quantity bhej dijiye!";
+                return "👋 *Namaste {$custName} ji! printingtask me dobara swagat hai*\n\nBataiye aaj aap kaun-sa *naya printing order* banwana chahte hain?\n• 🖨️ *{$crossSell}*\n• 🔄 Ya apne pichhle *{$repeatItem}* ka naya reprint order?\n\nApni details, size aur quantity yahin bhejein!";
             }
-            return "👋 *Welcome back, {$custName}!*\n\nHope your last *{$itemLabel}* order (*{$code}*) turned out great!\n\nWhat would you like to print today?\n• 🔄 *Repeat / Reprint* your *{$repeatItem}*\n• 🆕 *Start something new:* *{$crossSell}*\n\nJust reply with what you need and we'll get started right away!";
+            return "👋 *Welcome back, {$custName}!*\n\nWhat *new printing order* would you like to start today?\n• 🖨️ *New Print:* *{$crossSell}*\n• 🔄 *New Reprint:* Order *{$repeatItem}* again\n\nJust share your item, size & quantity so our Sales team can create your new order!";
         }
 
         if ($stage !== 'rejected') {
@@ -1364,8 +1414,16 @@ function wfBuildAiOrderContext($db, $phone, $latestOrder = null) {
     $meta = $order['stage_meta'] ?? getOrderStageMeta($stage);
     $itemLabel = wfFormatOrderItemLabel($order);
     list($repeatItem, $crossSell) = wfSuggestComplementaryServices($order, 'en');
+    $win = wfGetPostCompletionWindow($order);
+    $winNote = ($stage === 'completed')
+        ? ($win['within_1h']
+            ? "1-Hour Post-Completion Correction Window: ACTIVE (~{$win['remaining_minutes']} mins remaining)"
+            : "1-Hour Post-Completion Correction Window: EXPIRED (> 1 hour ago — completed order is LOCKED)")
+        : '';
     $statusType = ($stage === 'completed')
-        ? "COMPLETED PAST ORDER (Delivered — DO NOT say 'currently at: Order Completed'; welcome back & offer repeat of {$repeatItem} or new {$crossSell})"
+        ? ($win['within_1h']
+            ? "RECENTLY COMPLETED (< 1h — ask if they need a correction under the 1-hour window OR want a new printing order such as {$crossSell} or repeat {$repeatItem})"
+            : "COMPLETED PAST ORDER (> 1h — DO NOT highlight 'Order Completed'; focus cleanly on creating a NEW printing order like {$crossSell} or repeat {$repeatItem})")
         : (($stage === 'rejected') ? 'CLOSED / REJECTED PAST ORDER' : 'ACTIVE ORDER IN PROGRESS');
 
     $lines = [
@@ -1385,6 +1443,9 @@ function wfBuildAiOrderContext($db, $phone, $latestOrder = null) {
         "- Estimated Amount: ₹" . number_format((float)($order['estimated_amount'] ?? 0), 2, '.', ''),
         "- Suggested Next-Print Ideas for This Customer: Repeat {$repeatItem} OR new {$crossSell}",
     ];
+    if ($winNote !== '') {
+        $lines[] = "- {$winNote}";
+    }
     if (!empty($order['invoice_number']) || (float)($order['final_bill_amount'] ?? 0) > 0) {
         $lines[] = "- Invoice No: " . ($order['invoice_number'] ?: 'Pending')
             . " | Final Bill: ₹" . number_format((float)$order['final_bill_amount'], 2, '.', '')
@@ -1425,13 +1486,14 @@ function wfBuildAiSystemPrompt($orderContextText = '', $mode = 'support') {
     $rules = "
 CRITICAL CONVERSATIONAL & ORDER-AWARENESS RULES:
 1. ALWAYS answer the customer's actual message/intent FIRST — never force robotic order status dumps onto unrelated questions.
-2. NEVER say robotic phrases like \"is currently at: Order Completed\".
+2. NEVER say robotic phrases like \"is currently at: Order Completed\" and do NOT highlight past completed orders unless the customer explicitly asks about them or is inside the 1-hour correction window.
 3. Look carefully at the customer's LIVE ORDER LIFECYCLE STATE below:
    - If the customer's last order is COMPLETED:
-     * If they say Hi/Hello/Namaste or send a general message: welcome them back warmly by name, naturally reference their last completed item (e.g., Visiting Cards), and offer either a quick *repeat/reprint* OR complementary printing (such as Flex Banners, Posters, Flyers, Bill Books).
-     * If they ask for a NEW item (e.g., \"I want a flex banner\", \"poster banana hai\"): jump straight into helping with that new item and ask for size, material/quality, quantity, and design status.
-     * If they ask to *repeat/reorder*: confirm their previous item's specs/quantity from the DB and ask if they want the same design & quantity or any updates.
-     * If they ask about their *last order status*: politely confirm it has already been completed & delivered (include invoice/tracking if present) and ask what they'd like to print next.
+     * Check the 1-Hour Post-Completion Correction Window state below:
+       - If ACTIVE (< 1 hour): on greetings or general messages, ask whether they need any *correction* on their just-completed order (under the 1-hour window) OR want to place *another printing order* (such as Posters, Flex Banners, Visiting Cards, or a repeat). If they report a correction/issue, acknowledge warmly and escalate immediately to our Sales Executive.
+       - If EXPIRED (> 1 hour — Completed Order LOCKED): do NOT highlight the old order completion; welcome them back and focus cleanly on collecting requirements for a *new printing order* (e.g., Poster, Flex Banner, Visiting Cards, Flyers) so our Sales Executive can create a fresh order! If they ask to edit/modify the locked completed order after 1 hour, politely explain completed orders are locked after 1 hour and offer to start a fresh print order.
+     * If they ask for a NEW item (e.g., \"I want a flex banner\", \"another poster\", \"poster banana hai\"): jump straight into collecting size, material/quality, quantity, and design status for that NEW order.
+     * If they ask to *repeat/reorder*: confirm their previous item's specs/quantity from the DB and ask if they want the same design & quantity for a new order.
    - If the customer has an ACTIVE IN-PROGRESS order (Pending Approval, Designing, Design Approval Sent, Production, Accounts, Dispatch):
      * If they say Hi/Hello/Namaste: greet them warmly, briefly mention in natural language where their ongoing job stands (no stiff labels), and ask what they need right now (updates/artwork/edits, status, or a new print order).
      * If they ask for order status/progress/bill/delivery: share exact Order Code, clean Product Name, Stage, Assigned team member, and Invoice/Tracking details from the live data below, then ask a helpful stage-relevant question.
@@ -1533,6 +1595,31 @@ function wfBuildRuleBasedAiReply($userPrompt, $latestOrder = null) {
         return "✏️ *Got it!* We can help update your ongoing order *{$code}* (*{$itemLabel}*).\n\nPlease reply with the exact changes needed (updated quantity, size, text, colors, or billing details), and our team will update it right away!";
     }
 
+    // 4B. Post-completion correction request (1-hour correction window vs locked)
+    if ($hasOrder && $stage === 'completed' && preg_match('/\b(change|changes|edit|modify|correction|mistake|wrong|issue|problem|damage|defect|galat|galti|sahi nahi|badalna|fix|spelling)\b/iu', $p)) {
+        $custName = trim((string)($latestOrder['customer_name'] ?? 'Customer')) ?: 'Customer';
+        $itemLabel = wfFormatOrderItemLabel($latestOrder);
+        $code = $latestOrder['order_code'];
+        $win = wfGetPostCompletionWindow($latestOrder);
+        if ($win['within_1h']) {
+            $rem = $win['remaining_minutes'];
+            if ($lang === 'hi') {
+                return "✏️ *{$custName}* जी, आपका अनुरोध हमारे *1-घंटे के पोस्ट-कम्प्लीशन करेक्शन विंडो* (~{$rem} मिनट शेष) में प्राप्त हुआ है (*{$code}* — *{$itemLabel}*)।\n\nकृपया सही जानकारी या फोटो यहीं भेजें — हमारे *Sales Executive* तुरंत इस सुधार की जांच कर आपसे संपर्क करेंगे!";
+            }
+            if ($lang === 'hinglish') {
+                return "✏️ *{$custName}* ji, aapki correction request hamare *1-hour correction window* (~{$rem} min left) ke andar mili hai (*{$code}* — *{$itemLabel}*).\n\nKripya exact correction details ya photo yahin bhejein — hamare *Sales Executive* turant is par action lenge!";
+            }
+            return "✏️ *Got it, {$custName}!* Your correction request for *{$itemLabel}* (*{$code}*) falls within our *1-hour post-completion window* (~{$rem} min remaining).\n\nPlease share the exact correction details or photo here and our *Sales Executive* will review and assist immediately!";
+        }
+        if ($lang === 'hi') {
+            return "ℹ️ *{$custName}* जी, ऑर्डर *{$code}* (*{$itemLabel}*) 1 घंटे पहले कम्प्लीट हो चुका है और अब लॉक हो गया है (उसमें सीधे एडिट नहीं किया जा सकता)।\n\nअगर आपको *नया या अपडेटेड प्रिंट* बनवाना है, तो कृपया बताएं — हमारे Sales Executive तुरंत आपके लिए नया ऑर्डर बना देंगे!";
+        }
+        if ($lang === 'hinglish') {
+            return "ℹ️ *{$custName}* ji, order *{$code}* (*{$itemLabel}*) ko 1 ghante se zyada ho gaya hai, isliye yeh completed order lock ho chuka hai aur edit nahi ho sakta.\n\nAgar aapko updated ya *naya print order* chahiye, toh details batayein — hamare Sales Executive turant naya order create kar denge!";
+        }
+        return "ℹ️ *Hi {$custName},* completed order *{$code}* (*{$itemLabel}*) has passed our *1-hour correction window* and is now locked.\n\nIf you need an updated print or a *new printing order*, just share your specs and our *Sales Executive* will create a fresh order for you right away!";
+    }
+
     // 5. Human agent escalation
     if (preg_match('/(human|agent|person|representative|specialist|talk to someone|call me|baat karni|baat karo|बात)/iu', $p)) {
         if ($lang === 'hi' || $lang === 'hinglish') {
@@ -1564,10 +1651,18 @@ function wfBuildRuleBasedAiReply($userPrompt, $latestOrder = null) {
         $custName = trim((string)($latestOrder['customer_name'] ?? 'Customer')) ?: 'Customer';
         $itemLabel = wfFormatOrderItemLabel($latestOrder);
         list($repeatItem, $crossSell) = wfSuggestComplementaryServices($latestOrder, $lang);
-        if ($lang === 'hi' || $lang === 'hinglish') {
-            return "🙏 धन्यवाद *{$custName}* जी! आपका पिछला ऑर्डर *{$itemLabel}* पहले ही कम्प्लीट हो चुका है।\n\nक्या आप *{$repeatItem}* का दोबारा ऑर्डर करना चाहते हैं या कुछ नया प्रिंट (जैसे *{$crossSell}*) बनवाना चाहते हैं? कृपया डिटेल्स भेजें!";
+        $win = wfGetPostCompletionWindow($latestOrder);
+        if ($win['within_1h']) {
+            $rem = $win['remaining_minutes'];
+            if ($lang === 'hi' || $lang === 'hinglish') {
+                return "🙏 धन्यवाद *{$custName}* जी! आपका *{$itemLabel}* अभी हाल ही में कम्प्लीट हुआ है।\n\nकृपया बताएं:\n• ✏️ क्या उस ऑर्डर में कोई *सुधार (Correction)* चाहिए (~{$rem} min शेष, 1-hour window)?\n• 🆕 या कोई *नया प्रिंटिंग ऑर्डर* (जैसे *{$crossSell}*) शुरू करना है?";
+            }
+            return "Thank you for messaging *printingtask*, *{$custName}*! 📄\n\nPlease let us know if this is:\n• ✏️ A *correction* for your just-completed *{$itemLabel}* (within our *1-hour window* — ~{$rem} min left), OR\n• 🆕 A *new printing order* (such as *{$crossSell}* or a repeat *{$repeatItem}*).";
         }
-        return "Thank you for messaging *printingtask*, *{$custName}*! 📄\n\nSince your previous *{$itemLabel}* order is already completed, let us know if you'd like to *repeat* it or start a new print job (such as *{$crossSell}*). Our team will assist right away!";
+        if ($lang === 'hi' || $lang === 'hinglish') {
+            return "🙏 धन्यवाद *{$custName}* जी! हमें आपका मैसेज मिल गया है और हमारे Sales Executive देख रहे हैं।\n\nबताइए आज आप कौन-सा *नया प्रिंटिंग ऑर्डर* बनवाना चाहते हैं (जैसे *{$crossSell}* या *{$repeatItem}* का नया ऑर्डर)? साइज और क्वांटिटी यहीं भेजें!";
+        }
+        return "Thank you for messaging *printingtask*, *{$custName}*! 📄\n\nOur Sales Executive has received your message. Let us know what *new printing order* you'd like to place today (for example *{$crossSell}*, or a repeat *{$repeatItem}*) along with size and quantity!";
     }
 
     if ($isActiveOrder) {
@@ -1592,6 +1687,10 @@ function wfUpdateOrder($db, $orderId, array $data, array $actorUser, array $env)
 
     if (!canUserAccessOrder($actorUser, $order)) {
         return [false, 'You do not have permission to edit this order.', null];
+    }
+
+    if (($order['stage'] ?? '') === 'completed') {
+        return [false, 'Completed orders are locked and cannot be edited. Please create a new printing order instead.', null];
     }
 
     $role = $actorUser['role'] ?? '';
